@@ -1,0 +1,6 @@
+#[total]
+fn main() -> u8
+    ensures { result ≡ 42 }
+{
+    6 * 7
+}

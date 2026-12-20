@@ -1,0 +1,9 @@
+fn main() -> u8 {
+    let mut i: u8 = 0;
+    let mut total: u8 = 0;
+    while i < 10 {
+        i = i + 1;
+        total = total + i;
+    }
+    total
+}

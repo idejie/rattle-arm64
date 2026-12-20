@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="626" viewBox="0 0 1120 626">
+<title>Apple M5 Max • Median nanoseconds per call</title>
+<rect width="1120" height="626" fill="#101826" rx="20"/>
+<g font-family="Helvetica Neue, Arial, sans-serif">
+<text x="38" y="46" font-size="16" fill="#57e4be" text-anchor="start" font-weight="700">APPLE M5 MAX    /    CPU BENCHMARK</text>
+<text x="38" y="91" font-size="36" fill="#f2f6ff" text-anchor="start" font-weight="700">Time per function call</text>
+<text x="1080" y="86" font-size="20" fill="#b0bfd4" text-anchor="end" font-weight="500">Median in ns   ·   Lower is better</text>
+<rect x="38" y="116" width="1044.00" height="1" rx="3" fill="#344358"/>
+<text x="278" y="153" font-size="21" fill="#f2f6ff" text-anchor="start" font-weight="600">Run 1</text>
+<rect x="278" y="191" width="1.00" height="352" rx="3" fill="#2a374b"/>
+<text x="278" y="181" font-size="15" fill="#b0bfd4" text-anchor="middle" font-weight="400">0</text>
+<rect x="395.0" y="191" width="1.00" height="352" rx="3" fill="#2a374b"/>
+<text x="395.0" y="181" font-size="15" fill="#b0bfd4" text-anchor="middle" font-weight="400">0.5</text>
+<rect x="512" y="191" width="1.00" height="352" rx="3" fill="#2a374b"/>
+<text x="512" y="181" font-size="15" fill="#b0bfd4" text-anchor="middle" font-weight="400">1</text>
+<text x="701" y="153" font-size="21" fill="#f2f6ff" text-anchor="start" font-weight="600">Run 2</text>
+<rect x="701" y="191" width="1.00" height="352" rx="3" fill="#2a374b"/>
+<text x="701" y="181" font-size="15" fill="#b0bfd4" text-anchor="middle" font-weight="400">0</text>
+<rect x="818.0" y="191" width="1.00" height="352" rx="3" fill="#2a374b"/>
+<text x="818.0" y="181" font-size="15" fill="#b0bfd4" text-anchor="middle" font-weight="400">0.5</text>
+<rect x="935" y="191" width="1.00" height="352" rx="3" fill="#2a374b"/>
+<text x="935" y="181" font-size="15" fill="#b0bfd4" text-anchor="middle" font-weight="400">1</text>
+<text x="38" y="180" font-size="24" fill="#f2f6ff" text-anchor="start" font-weight="700">mod_rm</text>
+<text x="38" y="218" font-size="19" fill="#57e4be" text-anchor="start" font-weight="600">MIR · ARM64</text>
+<rect x="278" y="203" width="157.47" height="16" rx="4" fill="#57e4be"/>
+<text x="447" y="218" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.673</text>
+<rect x="701" y="203" width="118.38" height="16" rx="4" fill="#57e4be"/>
+<text x="831" y="218" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.506</text>
+<text x="38" y="258" font-size="19" fill="#b0bfd4" text-anchor="start" font-weight="400">Rust · ARM64</text>
+<rect x="278" y="243" width="162.30" height="16" rx="4" fill="#96afff"/>
+<text x="452" y="258" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.694</text>
+<rect x="701" y="243" width="166.12" height="16" rx="4" fill="#96afff"/>
+<text x="879" y="258" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.710</text>
+<text x="38" y="298" font-size="19" fill="#b0bfd4" text-anchor="start" font-weight="400">MIR · Rosetta</text>
+<rect x="278" y="283" width="208.81" height="16" rx="4" fill="#69aaab"/>
+<text x="498" y="298" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.892</text>
+<rect x="701" y="283" width="206.61" height="16" rx="4" fill="#69aaab"/>
+<text x="919" y="298" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.883</text>
+<text x="38" y="338" font-size="19" fill="#b0bfd4" text-anchor="start" font-weight="400">Rust · Rosetta</text>
+<rect x="278" y="323" width="301.11" height="16" rx="4" fill="#7d8ead"/>
+<text x="591" y="338" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">1.287</text>
+<rect x="701" y="323" width="296.77" height="16" rx="4" fill="#7d8ead"/>
+<text x="1009" y="338" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">1.268</text>
+<text x="38" y="371" font-size="24" fill="#f2f6ff" text-anchor="start" font-weight="700">flg</text>
+<text x="38" y="409" font-size="19" fill="#57e4be" text-anchor="start" font-weight="600">MIR · ARM64</text>
+<rect x="278" y="394" width="154.94" height="16" rx="4" fill="#57e4be"/>
+<text x="444" y="409" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.662</text>
+<rect x="701" y="394" width="152.93" height="16" rx="4" fill="#57e4be"/>
+<text x="865" y="409" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.654</text>
+<text x="38" y="449" font-size="19" fill="#b0bfd4" text-anchor="start" font-weight="400">Rust · ARM64</text>
+<rect x="278" y="434" width="155.41" height="16" rx="4" fill="#96afff"/>
+<text x="445" y="449" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.664</text>
+<rect x="701" y="434" width="152.94" height="16" rx="4" fill="#96afff"/>
+<text x="865" y="449" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.654</text>
+<text x="38" y="489" font-size="19" fill="#b0bfd4" text-anchor="start" font-weight="400">MIR · Rosetta</text>
+<rect x="278" y="474" width="203.09" height="16" rx="4" fill="#69aaab"/>
+<text x="493" y="489" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.868</text>
+<rect x="701" y="474" width="199.43" height="16" rx="4" fill="#69aaab"/>
+<text x="912" y="489" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.852</text>
+<text x="38" y="529" font-size="19" fill="#b0bfd4" text-anchor="start" font-weight="400">Rust · Rosetta</text>
+<rect x="278" y="514" width="229.09" height="16" rx="4" fill="#7d8ead"/>
+<text x="519" y="529" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.979</text>
+<rect x="701" y="514" width="226.49" height="16" rx="4" fill="#7d8ead"/>
+<text x="939" y="529" font-size="19" fill="#f2f6ff" text-anchor="start" font-weight="500">0.968</text>
+<rect x="38" y="565" width="1044.00" height="1" rx="3" fill="#344358"/>
+<text x="38" y="602" font-size="18" fill="#b0bfd4" text-anchor="start" font-weight="400">9 rounds per run    /    20 million calls per round    /    Includes loop and call overhead</text>
+</g></svg>

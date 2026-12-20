@@ -1,0 +1,6 @@
+/.mac-tools/
+/upstream/
+__pycache__/
+/build/
+
+.DS_Store
