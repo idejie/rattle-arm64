@@ -1,37 +1,27 @@
-# Rattle on Apple Silicon
+<h1 align="center">Rattle on Apple Silicon</h1>
 
-Compile small [Rattle](https://github.com/anthropics/rattle) programs into native ARM64 executables on macOS. This independent experiment connects the upstream reference frontend to a small LLVM backend. You can inspect the intermediate representation (MIR), edit it, and rebuild the executable without the original source.
+<p align="center">
+  Compile a small Rattle program to native ARM64. Edit its MIR. Run it again.
+</p>
 
-**Status: experimental.** The Mac backend supports a small scalar subset of Rattle. It skips borrow checking, contract proofs, and machine-code verification. Use trusted examples only. The full application benchmarks on macOS use separate Rust ports.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#replay-the-demo">Replay the demo</a> ·
+  <a href="#language-support">Language support</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#ray-tracing">Ray tracing</a>
+</p>
 
-![MIR replay on Apple Silicon. Compile 9 × 7, remove the source, then change 9 to 11 in saved MIR. The native exit status changes from 63 to 77.](docs/mir-replay.gif)
+![The first ARM64 binary returns 63. Editing one constant in saved MIR and relinking changes the result to 77.](docs/mir-replay.gif)
 
-**One edit, two native runs.** The [animation generator](bench/demo.py) deletes the temporary source after lowering, checks both binaries with `lipo`, and runs them before drawing this walkthrough. Changing one MIR constant takes the exit status from **63** to **77**.
+This independent, experimental backend connects [Rattle’s reference frontend](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference) to LLVM. You can inspect every step from source to a native macOS executable, then rebuild from the saved intermediate representation (MIR) alone.
 
-## What the native backend demonstrates
-
-| Capability | How we checked it | Observed result |
-| --- | --- | --- |
-| Native execution | Inspect each test binary with `lipo`, then run it locally | ARM64 executables returned 42, 81, and 55 for arithmetic, branching, and a loop |
-| Independent MIR replay | Delete the source, link saved MIR, then change only the multiplier in MIR from 9 to 11 | The result changed from 63 to 77 |
-| Exhaustive checks for two upstream functions | Compare each implementation against expected values in a shared C driver | `mod_rm` passed 64/64 valid register pairs and `flg` passed 256/256 byte inputs |
-| Failure handling | Compile invalid syntax, a type mismatch, and unsupported division, then run an overflow case | All three invalid or unsupported programs were rejected. Checked overflow triggered `SIGTRAP` |
-
-See the [native tests](mac/test_native.py) and [benchmark driver](bench/micro.py) for the checks behind each result. Exhaustive coverage applies only to the input domains of these two functions.
-
-### Native performance on Apple Silicon
-
-![Two runs on an Apple M5 Max. For both functions, native ARM64 MIR code took less time than its Rosetta build. Native flg timings were within 0.4% of Rust.](docs/benchmarks/mac.svg)
-
-Across two runs, the x86-64 builds of the same MIR took **1.30–1.75× as long** under Rosetta as the native ARM64 builds. Native `flg` medians were within 0.4% of Rust in both runs. Native `mod_rm` varied from 0.506 to 0.673 ns per call, so its advantage over Rust was less consistent.
-
-The benchmark compiles the emitted LLVM IR and Rust code at optimization level 3 and alternates execution order after warm-up. The quick-start CLI uses Clang at `-O0`. These short functions include loop and call overhead and cannot predict whole-application speed.
-
-[Raw samples, run 1](docs/benchmarks/run-1.csv) · [Raw samples, run 2](docs/benchmarks/run-2.csv) · [Chart generator](bench/chart.py) · [Reproduction steps](bench/README.md)
+> [!IMPORTANT]
+> The Mac backend supports a small `u8` subset. It skips borrow checking, contract proofs, and machine-code verification. Use trusted inputs only.
 
 ## Quick start
 
-Use a native Apple Silicon terminal with Xcode Command Line Tools, Git, and Python 3.10 or later. Clone the repository and run the setup script from its root. The first setup downloads the upstream checkout, nightly Rust, and Cargo dependencies. The native compiler example runs locally without Rosetta or a Linux host.
+Use a native terminal on an Apple Silicon Mac with Xcode Command Line Tools, Git, and Python 3.10+. The [setup script](mac/setup.sh) fetches the pinned upstream sources and installs nightly Rust and Cargo dependencies locally. You can run this example without Rosetta or a Linux machine.
 
 ```sh
 git clone https://github.com/idejie/rattle-arm64.git
@@ -43,81 +33,83 @@ file build/hello
 echo $?
 ```
 
-Expect `Mach-O 64-bit executable arm64` and an exit status of **42**. The [example](mac/examples/hello.rt) returns its result as the process exit status, so it prints nothing.
+Look for **`Mach-O 64-bit executable arm64`** and **`42`**. The [program](mac/examples/hello.rt) returns `6 * 7` as its exit status, so `echo $?` displays the answer.
 
-```rust
-#[total]
-fn main() -> u8
-    ensures { result ≡ 42 }
-{
-    6 * 7
-}
-```
+| Inspect | What you’ll find |
+| --- | --- |
+| `build/hello.mir` | Function definitions from the [reference frontend](mac/Lower.antt.in) |
+| `build/hello.ll` | LLVM IR and overflow checks from the [Mac backend](mac/backend.py) |
+| `build/hello.s` | ARM64 instructions emitted by Apple Clang |
 
-The multiplication computes the result. The Mac backend leaves the `ensures` clause unchecked.
+## Replay the demo
 
-## Follow the compilation
-
-```text
-hello.rt   →   hello.mir   →   hello.ll   →   hello.s   →   hello
-  source       Rattle MIR      LLVM IR        assembly      ARM64 Mach-O
-```
-
-1. [Lower.antt.in](mac/Lower.antt.in) invokes the upstream Rattle reference frontend through AnTT. It saves the entry point and function definitions in a revision-specific text format.
-2. [backend.py](mac/backend.py) translates supported MIR operations into LLVM IR, including traps for arithmetic overflow.
-3. [mac/rattle](mac/rattle) invokes Apple Clang to emit ARM64 assembly and link the executable. This path never translates the input program into Rust.
-
-### Replay MIR independently
-
-The [loop example](mac/examples/sum.rt) adds the integers from 1 through 10. Run the two compiler stages separately to see exactly what crosses the frontend boundary.
+Start with a tiny program that returns `9 * 7`. Run these commands from the repository root after setup.
 
 ```sh
-./mac/rattle lower mac/examples/sum.rt -o build/sum.mir
-./mac/rattle link build/sum.mir -o build/replay
-./build/replay
-echo $?  # 55
+mkdir -p build
+echo 'fn main() -> u8 { 9 * 7 }' > build/demo.rt
+./mac/rattle lower build/demo.rt -o build/demo.mir
+./mac/rattle link build/demo.mir -o build/run9
+./build/run9
+echo $?  # 63
 ```
 
-The `link` step reads the saved MIR alone. Run `python3 mac/test_native.py` to test source deletion, direct MIR edits, branches, loops, boundary values, overflow traps, and rejected inputs.
+Now change **only the saved MIR**. The following edit targets the text format of the pinned upstream revision. The original source and MIR stay intact.
 
-## What works today
+```sh
+sed 's/u8) 9)/u8) 11)/' build/demo.mir > build/edited.mir
+./mac/rattle link build/edited.mir -o build/run11
+./build/run11
+echo $?  # 77
+```
 
-| Area | Mac ARM64 backend |
+The [animation generator](bench/demo.py) goes one step further and deletes its temporary source before linking either binary. The [native test suite](mac/test_native.py) checks the same behavior.
+
+## Language support
+
+| Supported today | Outside the current subset |
 | --- | --- |
-| Values | `u8` parameters and returns, constants, and locals |
-| Arithmetic | Checked addition, subtraction, multiplication, and integer comparisons |
-| Control flow | Direct function calls, selected branches and loops |
-| Native output | LLVM IR, ARM64 assembly, and Mach-O executables |
-| Outside the current subset | Division, aggregate types, pointers, floating point, SIMD, threads, and the standard library |
+| `u8` arguments, return values, constants, and locals | Aggregates, pointers, and floating point |
+| Checked addition, subtraction, multiplication, and comparisons | Division and SIMD |
+| Direct calls, selected branches and loops | Threads and the standard library |
 
-The reference frontend still uses x86-64 layout assumptions. A general Darwin ABI and the upstream verification pipeline remain open work. See the [Mac compiler guide](mac/README.md) for implementation details and limitations.
+The reference frontend still assumes x86-64 data layouts. The backend handles these scalar examples without implementing the full Darwin ABI. See the [compiler guide](mac/README.md) for details.
 
-## How to read the benchmarks
+Run `python3 mac/test_native.py` to check the [examples](mac/examples), MIR replay, boundary values, overflow traps, and diagnostics.
 
-The [benchmark suite](bench/README.md) separates three execution paths. The recorded results below use upstream [revision 3237c149](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+## Benchmarks
 
-| Execution path | What the experiment established |
-| --- | --- |
-| Experimental MIR backend on Apple Silicon | Two upstream functions matched their Rust counterparts across all 64 input pairs for `mod_rm` and all 256 inputs for `flg`. |
-| Official Rattle compiler on x86-64 Linux | Bootstrap stages 4 and 5 produced identical bytes. All 17 upstream example tests passed. Three zlib variants also passed separate interoperability checks. |
-| Rust ports on Apple Silicon and Rosetta | Both builds reproduced the official Linux Rattle images byte for byte on five identical serialized scenes at 160 × 90. |
+On one **Apple M5 Max**, the x86-64 builds of two functions took **1.30–1.75× as long** under Rosetta as the native ARM64 builds of the same MIR. Native `flg` timings were within 0.4% of Rust in both runs. The `mod_rm` timings varied more between runs.
 
-The full examples cover expression compilation, chunking, rounding, compression, and ray tracing. Their Mac results measure the Rust ports. Running these applications directly through the Mac MIR backend remains a project goal.
+![Two runs comparing native ARM64 with Rosetta for mod_rm and flg. Both native MIR builds took less time per call than the matching Rosetta builds.](docs/benchmarks/mac.svg)
 
-### Ray tracing on Apple Silicon
+[Run 1 CSV](docs/benchmarks/run-1.csv) · [Run 2 CSV](docs/benchmarks/run-2.csv) · [Benchmark driver](bench/micro.py) · [Reproduce the measurements](bench/README.md)
 
-![A moving camera follows the railway bridge toward a hilltop town at sunset, then returns to the original viewpoint.](docs/town.webp)
+<details>
+<summary>What do the benchmarks measure?</summary>
 
-**Town at sunset** · 640 × 360 · 73 camera views · 8-second loop
+The C driver checks every valid input for these two upstream functions. All **64 register pairs** for `mod_rm` and **256 byte values** for `flg` matched the expected results.
 
-The ARM64 **Rust port** of the upstream ray tracer rendered each view with a moving camera. The first, middle, and last views of the forward pass matched official x86-64 Rattle output byte for byte before animation encoding. This demo illustrates application portability. The experimental Mac MIR backend currently supports scalar programs only.
+Each run uses a warm-up followed by nine alternating rounds of 20 million calls. Medians include loop and call overhead. Both LLVM IR and Rust use optimization level 3 here. The quick-start CLI uses Clang at `-O0`. These tiny functions cannot predict full application performance.
 
-[Camera and rendering script](bench/town.py) · [Reproduce the animation](bench/README.md#render-the-town-animation)
+The official **Linux x86-64** compiler completed bootstrap with identical stage 4 and 5 outputs. All 17 upstream example tests passed on Linux, plus separate interoperability checks for three zlib variants. Full application tests on macOS use Rust ports.
 
-## Explore the project
+</details>
 
-- [Mac examples](mac/examples) — arithmetic, branching, and loops.
-- [Native regression tests](mac/test_native.py) — executable checks for the supported subset.
-- [Benchmark guide](bench/README.md) — inputs, compiler flags, timing methods, and optional Linux setup.
+## Ray tracing
 
-The setup script downloads upstream sources into the ignored `upstream/` directory. See the upstream [LICENSE](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/LICENSE) and [NOTICE](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/NOTICE) for that code.
+**Town at sunset** takes a separate path through the **ARM64 Rust port** of the upstream ray tracer. The experimental MIR backend cannot compile this application yet.
+
+![The camera moves along a railway bridge toward a hilltop town at sunset and returns to its starting point.](docs/town.webp)
+
+The camera visits 73 positions in an eight-second loop at 640 × 360. At the start, midpoint, and end of the forward pass, the uncompressed images matched the official Linux x86-64 Rattle output byte for byte.
+
+[Rendering script](bench/town.py) · [Reproduce the animation](bench/README.md#render-the-town-animation)
+
+## Contributing
+
+A small reproducer is especially useful for compiler bugs. [Open an issue](https://github.com/idejie/rattle-arm64/issues/new) with the `.rt` input, the command you ran, your macOS and Clang versions, and the expected and observed behavior. For backend changes, include a regression case in [mac/test_native.py](mac/test_native.py).
+
+## Upstream
+
+This project uses [anthropics/rattle at 3237c149](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). See the upstream [LICENSE](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/LICENSE) and [NOTICE](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/NOTICE) for that code.
