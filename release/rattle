@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+python3 -c 'import sys; sys.exit(sys.version_info < (3,10))' 2>/dev/null || {
+  echo 'Compiling requires Python 3.10+ on PATH. Run ./demo to try the bundled binaries.' >&2
+  exit 1
+}
+exec python3 "$(dirname "$0")/mac/rattle" "$@"

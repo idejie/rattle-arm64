@@ -5,6 +5,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/idejie/rattle-arm64/releases/tag/v0.1.0-alpha.1">Download</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#replay-the-demo">Replay the demo</a> ·
   <a href="#language-support">Language support</a> ·
@@ -20,6 +21,23 @@ This independent, experimental backend connects [Rattle’s reference frontend](
 > The Mac backend supports a small `u8` subset. It skips borrow checking, contract proofs, and machine-code verification. Use trusted inputs only.
 
 ## Quick start
+
+### Download the Apple Silicon preview
+
+[**Download macOS ARM64 · v0.1.0-alpha.1**](https://github.com/idejie/rattle-arm64/releases/download/v0.1.0-alpha.1/rattle-arm64-v0.1.0-alpha.1-macos-arm64.tar.gz) · [SHA256SUMS](https://github.com/idejie/rattle-arm64/releases/download/v0.1.0-alpha.1/SHA256SUMS) · [Release notes](https://github.com/idejie/rattle-arm64/releases/tag/v0.1.0-alpha.1)
+
+Save both files in the same directory. Open Terminal in that directory and run the following commands. Continue only if the checksum passes.
+
+```sh
+shasum -a 256 -c SHA256SUMS &&
+tar -xzf rattle-arm64-v0.1.0-alpha.1-macos-arm64.tar.gz &&
+cd rattle-arm64-v0.1.0-alpha.1-macos-arm64 &&
+./demo
+```
+
+Expect **42, 81, and 55**. The three prebuilt examples require no developer tools. To compile your own program, follow the [preview guide](release/README.md) with Python 3.10+ and Apple Clang. The binaries use ad hoc signatures and lack Apple notarization. If macOS blocks them, build from source below.
+
+### Build from source
 
 Use a native terminal on an Apple Silicon Mac with Xcode Command Line Tools, Git, and Python 3.10+. The [setup script](mac/setup.sh) fetches the pinned upstream sources and installs nightly Rust and Cargo dependencies locally. You can run this example without Rosetta or a Linux machine.
 

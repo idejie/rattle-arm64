@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+[[ $(uname -m) == arm64 ]] || { echo 'Use an Apple Silicon Mac in a native terminal.' >&2; exit 1; }
+for entry in hello:42 branch:81 sum:55; do
+  name=${entry%:*}
+  expected=${entry#*:}
+  status=0
+  "./bin/$name" || status=$?
+  [[ $status == "$expected" ]] || { echo "$name failed (expected $expected, got $status)" >&2; exit 1; }
+  printf '%-8s  arm64  exit %s  OK\n' "$name" "$status"
+done
