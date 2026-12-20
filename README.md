@@ -85,6 +85,10 @@ The [animation generator](bench/demo.py) goes one step further and deletes its t
 
 ## Language support
 
+**From source** · [Compile Bob’s original is_closed](docs/bob-native.md) as an ARM64 library.
+The opt-in slice profile supports borrowed triangle rows, checked indexing and a small vector runtime.
+It uses C++17 and LLVM after grammar validation. The table below describes the reference MIR profile.
+
 | Supported today | Outside the current subset |
 | --- | --- |
 | `u8`, `u16`, `u32`, `u64`, `usize`, and booleans | General pointers and floating point |

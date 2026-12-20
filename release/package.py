@@ -40,7 +40,8 @@ with tempfile.TemporaryDirectory() as work:
     out = Path(work) / name
     for file in ['demo', 'rattle', 'README.md']:
         copy(root/'release'/file, out/file)
-    for file in ['rattle', 'Lower.antt.in', 'backend.py', 'test_native.py']:
+    for file in ['rattle', 'Lower.antt.in', 'backend.py', 'test_native.py',
+                 'parse.py', 'slice_core.hpp', 'slices.py', 'test_slices.py']:
         copy(root/'mac'/file, out/'mac'/file)
     for p in (root/'mac/examples').glob('*.rt'):
         copy(p, out/'mac/examples'/p.name)

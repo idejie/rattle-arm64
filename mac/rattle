@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a small Rattle program on Apple Silicon via the upstream AnTT reference."""
+"""Build a reference-MIR program or a slice library on Apple Silicon."""
 import argparse
 import json
 import platform
@@ -37,11 +37,13 @@ def lower(source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['build', 'lower', 'link'])
+    parser.add_argument('command', choices=['build', 'lower', 'link', 'library'])
     parser.add_argument('input', type=Path)
     parser.add_argument('-o', '--output', required=True, type=Path)
     parser.add_argument('-O', choices=('0', '1', '2', '3'), default='0',
-                        help='Clang optimization level for build or link (default 0)')
+                        help='Clang optimization level (default 0)')
+    parser.add_argument('--entry', help='Public function for the slice library profile')
+    parser.add_argument('--port-x86-linux', action='store_true', help='Explicitly retarget a Linux-only source file')
     args = parser.parse_args()
     require((platform.system(),platform.machine()) == ('Darwin','arm64'), 'need Apple Silicon')
     out = args.output.absolute()
@@ -53,6 +55,12 @@ def main():
         targets.append(mir)
     require(all(t.resolve() != args.input.resolve() for t in targets), 'output conflicts with input')
     print('Experimental ARM64 build. Contracts and machine code are NOT verified.', file=sys.stderr)
+    if args.command == 'library':
+        from slices import build
+        require(args.entry, 'library requires --entry')
+        build(args.input, out, args.entry, args.port_x86_linux, args.O)
+        return
+    require(not args.entry and not args.port_x86_linux, 'library options require library')
     if args.command == 'link':
         raw = args.input.read_text()
     else:

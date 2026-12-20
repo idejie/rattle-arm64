@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run in a fresh, bootstrapped Linux Rattle workspace. Preserve both packages for inspection.
+# Run in a fresh, bootstrapped Linux Rattle workspace. Preserve the packages for inspection.
 set -euo pipefail
 bob=${1:?Pass the path to a Bob checkout}
 rev=38c5000dbf6ed1eefd38a730b6f7eb4f13010538
@@ -20,3 +20,14 @@ if bazel build "//$bad/kernel:kernel" >"$bad/check.log" 2>&1; then
 fi
 grep -F 'error: `pack` has goals' "$bad/check.log"
 grep -F 'goal returns' "$bad/check.log" | grep -F 'specs.pack a b'
+
+# Check the actual closure contract independently of the arithmetic mutation.
+closed_bad=$(mktemp -d bob_closed_negative_XXXXXXXX)
+cp -R "$pkg/kernel" "$closed_bad/"
+sed -i '/if !in_range(tris, vertex_count)/,+1s/return false/return true/' "$closed_bad/kernel/src/lib.rt"
+if bazel build "//$closed_bad/kernel:kernel" >"$closed_bad/check.log" 2>&1; then
+    echo "Incorrect closure check passed the proof" >&2
+    exit 1
+fi
+grep -F 'error: `is_closed` has goals' "$closed_bad/check.log"
+grep -F 'goal returns-then-not-in_range' "$closed_bad/check.log" | grep -F 'specs.Closed'

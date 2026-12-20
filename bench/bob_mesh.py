@@ -85,8 +85,9 @@ def read_obj(path):
     return faces, vertices
 
 
-def compare(paths):
+def compare(paths, extra=None, timings=out/"timings.json"):
     functions = {name: load(name) for name in ('arm0', 'arm3', 'rust')}
+    functions.update(extra or {})
     cases = 0
 
     def check(faces, n, expected=None):
@@ -130,17 +131,38 @@ def compare(paths):
     rng.shuffle(faces)
     data = buffer(faces)
     times = {'arm3': [], 'rust': []}
-    for i in range(10):
-        for name in times if i % 2 else reversed(times):
-            start = time.perf_counter_ns()
-            value = functions[name](data, len(data), 10000)
-            elapsed = (time.perf_counter_ns()-start)/1e6
-            if value != 1:
-                raise AssertionError('Benchmark mesh rejected')
-            if i:
-                times[name].append(elapsed)
-    (out/'timings.json').write_text(json.dumps(times, indent=2) + '\n')
-    print('10,000 triangles, median ms:', {k: statistics.median(v) for k, v in times.items()})
+    if extra:
+        times['native3'] = []
+        # Exercise dense sort, sparse fallback and duplicates on larger buffers.
+        check(faces, 10000, True)
+        check(faces[:-1], 10000, False)
+        check(faces + faces[:1], 10000, False)
+        check([tuple(v+2**32-10001 for v in face) for face in faces], 2**32-1, True)
+        spaced = [tuple(v*400003 for v in face) for face in faces]
+        check(spaced, 2**32-1, True)
+        print(cases, 'including large meshes')
+    def measure(buffer_data, vertex_count, title):
+        samples = {name: [] for name in times}
+        names = list(samples)
+        for i in range(10):
+            offset = i % len(names)
+            for name in names[offset:] + names[:offset]:
+                start = time.perf_counter_ns()
+                value = functions[name](buffer_data, len(buffer_data), vertex_count)
+                elapsed = (time.perf_counter_ns()-start)/1e6
+                if value != 1:
+                    raise AssertionError('Benchmark mesh rejected')
+                if i:
+                    samples[name].append(elapsed)
+        print(title, 'median ms:', {k: statistics.median(v) for k, v in samples.items()})
+        return samples
+
+    report = measure(data, 10000, '10,000 triangles')
+    if extra:
+        sparse = buffer([tuple(v+2**32-10001 for v in face) for face in faces])
+        report = {'dense': report, 'high_ids': measure(sparse, 2**32-1, 'High vertex IDs'),
+                  'sparse': measure(buffer(spaced), 2**32-1, 'Sparse vertex IDs')}
+    timings.write_text(json.dumps(report, indent=2) + '\n')
 
 
 if __name__ == '__main__':
