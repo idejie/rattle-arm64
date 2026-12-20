@@ -42,9 +42,12 @@ with tempfile.TemporaryDirectory() as work:
         copy(root/'release'/file, out/file)
     for file in ['rattle', 'Lower.antt.in', 'backend.py', 'test_native.py',
                  'parse.py', 'slice_core.hpp', 'slices.py', 'test_slices.py',
-                 'rtm.py', 'rtm_llvm.py', 'rtm_runtime.ll', 'test_rtm.py', 'fixtures/bob/kernel.rtm',
-                 'fixtures/bob/LICENSE']:
+                 'official.py', 'rtm.py', 'rtm_llvm.py', 'rtm_runtime.ll', 'test_rtm.py',
+                 'test_generic.py', 'test_proof_export.py', 'verify_scalar.py']:
         copy(root/'mac'/file, out/'mac'/file)
+    for p in (root/'mac/fixtures').glob('*/*'):
+        if p.is_file() and (p.name == 'LICENSE' or p.name.endswith(('.rt', '.rtm', '.rtm.json'))):
+            copy(p, out/p.relative_to(root))
     for p in (root/'mac/examples').glob('*.rt'):
         copy(p, out/'mac/examples'/p.name)
     for p in ['LICENSE', 'NOTICE', 'antt/LICENSE', 'antt/NOTICE.md', 'rattle/LICENSE', 'rattle/NOTICE',

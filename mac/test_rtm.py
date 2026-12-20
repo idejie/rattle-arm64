@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from rtm import decode
+from rtm import Module
 
 here = Path(__file__).resolve().parent
 fixture = here/'fixtures/bob/kernel.rtm'
@@ -33,10 +33,10 @@ def model(faces, n):
 
 def test(work):
     data = fixture.read_bytes()
-    assert len(decode(data)) == 9
+    assert len(Module(data).names) == 9
     for opt in ['-O0','-O3']:
         dylib = work/f'kernel{opt}.dylib'
-        subprocess.run([here/'rattle','link',fixture,opt,'-o',dylib], check=True)
+        subprocess.run([here/'rattle','link',fixture,'--entry','is_closed',opt,'-o',dylib], check=True)
         assert 'libc++' not in subprocess.check_output(['otool','-L',dylib],text=True)
         assert not json.loads(Path(str(dylib)+'.json').read_text())['verified']
         fn = entry(dylib)
@@ -82,7 +82,7 @@ define void @inspect_sort(ptr %p, i64 %n) {
     bad = work/'corrupt.rtm'
     bad.write_bytes(data[:100] + bytes([data[100]^1]) + data[101:])
     for args in [[bad], [fixture,'--theorem',bad]]:
-        proc = subprocess.run([here/'rattle','link',*args,'-o',work/'bad'], capture_output=True)
+        proc = subprocess.run([here/'rattle','link',*args,'--entry','is_closed','-o',work/'bad'], capture_output=True)
         assert proc.returncode and not (work/'bad').exists()
     print('Corrupt MIR and mismatched theorem rejected')
 

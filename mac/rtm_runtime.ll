@@ -1,34 +1,13 @@
-; Private layout for this monomorphized kernel. Slice lengths count elements.
+; Private layout for monomorphized runtime values. Slice lengths count elements.
 %slice = type { ptr, i64 }
 %vec = type { ptr, i64, i64 }
 %option = type { i32, ptr }
 %result = type { i32, i64 }
 
 declare void @llvm.trap()
-declare {i64,i1} @llvm.uadd.with.overflow.i64(i64, i64)
-declare {i64,i1} @llvm.usub.with.overflow.i64(i64, i64)
-declare {i64,i1} @llvm.umul.with.overflow.i64(i64, i64)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 declare noalias ptr @malloc(i64)
 declare void @free(ptr)
-
-define zeroext i1 @rattle_entry(ptr %data, i64 %rows, i32 %vertices) {
-  %null = icmp eq ptr %data, null
-  %nonempty = icmp ne i64 %rows, 0
-  %bad = and i1 %null, %nonempty
-  ; PTRDIFF_MAX / (3 * sizeof(u64))
-  %large = icmp ugt i64 %rows, 384307168202282325
-  %invalid = or i1 %bad, %large
-  br i1 %invalid, label %trap, label %run
-run:
-  %s = insertvalue %slice poison, ptr %data, 0
-  %input = insertvalue %slice %s, i64 %rows, 1
-  %closed = call i1 @is_closed(%slice %input, i32 %vertices)
-  ret i1 %closed
-trap:
-  call void @llvm.trap()
-  unreachable
-}
 
 define internal ptr @alloc(i64 %bytes) {
   %empty = icmp eq i64 %bytes, 0
@@ -43,14 +22,36 @@ ok:
   ret ptr %p
 }
 
-define internal %vec @new(%slice %input) alwaysinline {
-  %rows = extractvalue %slice %input, 1
-  %capacity = mul i64 %rows, 3
-  %size = mul i64 %rows, 24
+define internal %vec @new(i64 %capacity) alwaysinline {
+  %size = mul i64 %capacity, 8
   %p = call ptr @alloc(i64 %size)
   %a = insertvalue %vec zeroinitializer, ptr %p, 0
   %v = insertvalue %vec %a, i64 %capacity, 2
   ret %vec %v
+}
+
+declare ptr @realloc(ptr, i64)
+
+define internal void @grow(ptr %v, i64 %capacity) noinline cold {
+  %large = icmp ugt i64 %capacity, 576460752303423487
+  br i1 %large, label %trap, label %resize
+resize:
+  %small = icmp ult i64 %capacity, 4
+  %double = shl i64 %capacity, 1
+  %next = select i1 %small, i64 8, i64 %double
+  %size = shl i64 %next, 3
+  %data = load ptr, ptr %v
+  %fresh = call ptr @realloc(ptr %data, i64 %size)
+  %failed = icmp eq ptr %fresh, null
+  br i1 %failed, label %trap, label %save
+save:
+  store ptr %fresh, ptr %v
+  %cp = getelementptr %vec, ptr %v, i32 0, i32 2
+  store i64 %next, ptr %cp
+  ret void
+trap:
+  call void @llvm.trap()
+  unreachable
 }
 
 define internal i8 @push(ptr %v, i64 %key) alwaysinline {
@@ -59,7 +60,10 @@ define internal i8 @push(ptr %v, i64 %key) alwaysinline {
   %n = load i64, ptr %np
   %capacity = load i64, ptr %cp
   %full = icmp uge i64 %n, %capacity
-  br i1 %full, label %trap, label %write
+  br i1 %full, label %grow, label %write
+grow:
+  call void @grow(ptr %v, i64 %capacity)
+  br label %write
 write:
   %data = load ptr, ptr %v
   %dest = getelementptr i64, ptr %data, i64 %n
@@ -67,9 +71,6 @@ write:
   %new = add i64 %n, 1
   store i64 %new, ptr %np
   ret i8 0
-trap:
-  call void @llvm.trap()
-  unreachable
 }
 
 define internal i8 @release(ptr %v) alwaysinline {
@@ -92,7 +93,7 @@ define internal %slice @borrow(ptr %v) alwaysinline {
   ret %slice %b
 }
 
-define internal %option @next(ptr %it) alwaysinline {
+define internal %option @next(ptr %it, i64 %stride) alwaysinline {
   %np = getelementptr %slice, ptr %it, i32 0, i32 1
   %n = load i64, ptr %np
   %empty = icmp eq i64 %n, 0
@@ -101,7 +102,7 @@ done:
   ret %option zeroinitializer
 more:
   %p = load ptr, ptr %it
-  %end = getelementptr [3 x i32], ptr %p, i64 1
+  %end = getelementptr i8, ptr %p, i64 %stride
   %left = sub i64 %n, 1
   store ptr %end, ptr %it
   store i64 %left, ptr %np
@@ -250,4 +251,23 @@ release:
   br label %end
 end:
   ret i8 0
+}
+
+define internal i8 @push_reserved(ptr %v, i64 %key) alwaysinline {
+  %np = getelementptr %vec, ptr %v, i32 0, i32 1
+  %cp = getelementptr %vec, ptr %v, i32 0, i32 2
+  %n = load i64, ptr %np
+  %capacity = load i64, ptr %cp
+  %full = icmp uge i64 %n, %capacity
+  br i1 %full, label %trap, label %write
+write:
+  %data = load ptr, ptr %v
+  %dest = getelementptr i64, ptr %data, i64 %n
+  store i64 %key, ptr %dest
+  %new = add i64 %n, 1
+  store i64 %new, ptr %np
+  ret i8 0
+trap:
+  call void @llvm.trap()
+  unreachable
 }

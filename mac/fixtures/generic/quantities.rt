@@ -1,0 +1,6 @@
+#[total]
+pub fn combine(a: u16, b: u16) -> u32
+    ensures { result ≡ a * 65536 + b }
+{
+    (a as u32) * 65536 + (b as u32)
+}

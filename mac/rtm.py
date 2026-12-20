@@ -1,5 +1,6 @@
-"""Decoder for the checked Bob kernel emitted by upstream rattle mir (3237c149)."""
+"""Decoder for binary crates emitted by upstream rattle mir (3237c149)."""
 from dataclasses import dataclass
+import struct
 from backend import require
 
 
@@ -48,9 +49,12 @@ class Reader:
     def ty(self):
         tag = self.num()
         if tag == 6:
-            return ('u8','u16','u32','u64')[self.num()]
+            kind = self.num()
+            require(kind < 4, f'unsupported integer tag {kind}')
+            return ('u8','u16','u32','u64')[kind]
         if tag == 9:
             return 't'+str(self.index())
+        require(tag < 6, f'unsupported type tag {tag}')
         return ('unit','bool','usize','isize','raw','ptr')[tag]
 
     def term(self):
@@ -153,15 +157,72 @@ class Reader:
         return Function(name, terms, params, result, variables, body)
 
 
-def decode(data):
-    r = Reader(data)
-    require(r.read(28) == b'rattle 178810e5606b0129 mir\n', 'wrong MIR revision')
-    r.read(30)
-    require(r.num() == 9, 'unexpected function count')
-    result = {}
-    for _ in range(9):
-        key = r.item()
-        name = r.read(r.num()).decode()
-        result[key] = r.function(name)
-    require(r.read(2) == b'\0\0' and r.pos+8 == len(data), 'unexpected kernel footer')
-    return result
+
+# Wire format of compiler/encoding/src/checksum.rt (Apache-2.0, Anthropic).
+# This detects corruption only. Provenance is recorded separately.
+def checksum(data):
+    mask = (1 << 64) - 1
+    seed = 0x8f3ad52c69e41b7d
+
+    def mix(a, b):
+        x = a ^ ((b * 0xd6b14c937e25a8f7) & mask)
+        return (((x << 29) | (x >> 35)) * seed) & mask
+
+    lanes = [seed] * 4
+    for words in struct.iter_unpack('<4Q', data + bytes(32 - len(data) % 32)):
+        lanes = [mix(a, b) for a, b in zip(lanes, words)]
+    result = len(data)
+    for lane in lanes:
+        result = mix(result, lane)
+    return result.to_bytes(8, 'little')
+
+
+VERSION = b'rattle 178810e5606b0129 '
+
+
+class Module:
+    """Index the packed records, then decode only reachable bodies."""
+    def __init__(self, data):
+        r = Reader(data)
+        header = VERSION + b'mir\n'
+        require(r.read(len(header)) == header, 'unsupported MIR version')
+        versions = r.read(18)
+        require(versions[:10] == bytes([10])+bytes(9) and
+                checksum(versions[8:10]) == versions[10:], 'unsupported MIR versions')
+        require(checksum(r.read(4)) == r.read(8), 'invalid compilation limits')
+        start = r.pos
+        require(checksum(data[start:-8]) == data[-8:], 'MIR checksum mismatch')
+        self.names, self.records, self.functions = {}, {}, {}
+        for _ in range(r.index()):
+            key = r.item()
+            name = r.read(r.index()).decode()
+            require(key not in self.records and name, 'duplicate ID or empty name')
+            self.names[key] = name
+            offset = r.pos
+            r.read(r.num(4))
+            self.records[key] = data[offset:r.pos]
+        self.table = data[start:r.pos]
+        require(self.names, 'no functions in MIR')
+        for _ in range(r.index()):
+            r.item()
+            r.read(r.index())
+            r.read(r.num(4))
+        require(r.index() == 0 and r.pos+8 == len(data), 'foreign declarations or trailing bytes')
+
+    def select(self, entry):
+        if entry is None and len(self.names) == 1:
+            return next(iter(self.names))
+        entry = entry or 'main'
+        matches = [key for key, name in self.names.items()
+                   if name == entry or name.rsplit('::', 1)[-1] == entry]
+        require(len(matches) == 1, f'unknown or ambiguous entry {entry}; choose --entry from '
+                + ', '.join(self.names.values())[:500])
+        return matches[0]
+
+    def __contains__(self, key):
+        return key in self.records
+
+    def __getitem__(self, key):
+        if key not in self.functions:
+            self.functions[key] = Reader(self.records[key]).function(self.names[key])
+        return self.functions[key]

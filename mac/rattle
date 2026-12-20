@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build from reference text MIR or pinned official binary MIR on Apple Silicon."""
+"""Build from reference text MIR or official binary MIR on Apple Silicon."""
 import argparse
 import json
 import platform
@@ -37,17 +37,25 @@ def lower(source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['build', 'lower', 'link', 'library'])
+    parser.add_argument('command', choices=['build', 'lower', 'link', 'library', 'export', 'slice-library'])
     parser.add_argument('input', type=Path)
     parser.add_argument('-o', '--output', required=True, type=Path)
     parser.add_argument('-O', choices=('0', '1', '2', '3'), default='0',
                         help='Clang optimization level (default 0)')
-    parser.add_argument('--entry', help='Public function for the slice library profile')
+    parser.add_argument('--prove-contract', action='store_true',
+                        help='Also check a total unsigned polynomial contract with a proof export')
+    parser.add_argument('--prove-scalar', action='store_true',
+                        help='Require a Z3 proof of scalar MIR to linked A64 return equivalence')
+    parser.add_argument('--entry', help='MIR function name or qualified path')
     parser.add_argument('--port-x86-linux', action='store_true', help='Explicitly retarget a Linux-only source file')
-    parser.add_argument('--official-mir', type=Path, help='Pinned Bob .rtm from upstream rattle mir')
-    parser.add_argument('--theorem', type=Path, help='Check the official Bob theorem function table')
+    parser.add_argument('--official-mir', type=Path, help='Binary MIR with adjacent export receipt')
+    parser.add_argument('--theorem', type=Path, help='Match the supplied proof artifact function table')
+    parser.add_argument('--auto-proof', action='store_true', help='Build the upstream library with its default auto tactic')
+    parser.add_argument('--bazel', help='Absolute Bazel executable on the frontend host')
+    parser.add_argument('--frontend', help='Absolute upstream Linux Rattle workspace for export')
+    parser.add_argument('--host', help='SSH host for explicit source export')
+    parser.add_argument('--crate', help='Name of the exported crate')
     args = parser.parse_args()
-    require((platform.system(),platform.machine()) == ('Darwin','arm64'), 'need Apple Silicon')
     out = args.output.absolute()
     out.parent.mkdir(parents=True,exist_ok=True)
     mir = out if args.command == 'lower' else Path(str(out)+'.mir')
@@ -56,22 +64,37 @@ def main():
     if args.command == 'build':
         targets.append(mir)
     require(all(t.resolve() != args.input.resolve() for t in targets), 'output conflicts with input')
-    print('Experimental ARM64 build. Contracts and machine code are NOT verified.', file=sys.stderr)
     replay = args.command == 'link' and args.input.suffix == '.rtm'
-    if replay or (args.command == 'library' and args.entry == 'is_closed'):
+    if args.prove_contract:
+        require(args.command == 'library' and args.theorem, '--prove-contract requires library and --theorem')
+        args.prove_scalar = True
+    require(not args.prove_scalar or replay or args.command == 'library',
+            '--prove-scalar requires binary MIR')
+    if args.command == 'export':
+        from official import export
+        require(not (args.official_mir or args.entry or args.theorem), 'use export with a source file')
+        export(args.input, out, args.frontend, args.host, args.crate or args.input.stem,
+               args.auto_proof, args.bazel)
+        return
+    print('Experimental build. No end-to-end ARM64 proof verdict.', file=sys.stderr)
+    require((platform.system(),platform.machine()) == ('Darwin','arm64'), 'need Apple Silicon')
+    require(not (args.frontend or args.host or args.crate or args.auto_proof or args.bazel), 'frontend options require export')
+    if replay or args.command == 'library':
         from rtm_llvm import build
         if replay:
-            require(not (args.official_mir or args.port_x86_linux or args.entry),
-                    'use link FILE.rtm [--theorem FILE] for binary MIR')
-            build(None, out, args.O, args.input, args.theorem)
+            require(not (args.official_mir or args.port_x86_linux), 'link accepts an existing .rtm')
+            build(None, out, args.O, args.input, args.entry, args.theorem, args.prove_scalar)
         else:
-            require(args.port_x86_linux, 'Bob declares x86 Linux; specify --port-x86-linux')
-            build(args.input, out, args.O, args.official_mir, args.theorem)
+            require(args.official_mir, 'library requires --official-mir from export')
+            if b'x86_64-linux' in args.input.read_bytes():
+                require(args.port_x86_linux, 'explicit retargeting requires --port-x86-linux')
+            build(args.input, out, args.O, args.official_mir, args.entry, args.theorem,
+                  args.prove_scalar, args.prove_contract)
         return
-    require(not args.official_mir and not args.theorem, 'expected Bob is_closed or link FILE.rtm')
-    if args.command == 'library':
+    require(not args.official_mir and not args.theorem, 'expected library or link FILE.rtm')
+    if args.command == 'slice-library':
         from slices import build
-        require(args.entry, 'library requires --entry')
+        require(args.entry, 'slice-library requires --entry')
         build(args.input, out, args.entry, args.port_x86_linux, args.O)
         return
     require(not args.entry and not args.port_x86_linux, 'library options require library')
@@ -96,5 +119,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, OSError, subprocess.CalledProcessError, RecursionError) as e:
+    except (ImportError, ValueError, KeyError, IndexError, TypeError, OSError, subprocess.CalledProcessError, RecursionError) as e:
         sys.exit(f'rattle: {e}')

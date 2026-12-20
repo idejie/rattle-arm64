@@ -20,7 +20,7 @@ def test(work):
     source = here/'examples/slices.rt'
     for opt in ('-O0', '-O3'):
         path = work/('pick'+opt+'.dylib')
-        subprocess.run([here/'rattle', 'library', source, '--entry', 'pick', opt, '-o', path], check=True)
+        subprocess.run([here/'rattle', 'slice-library', source, '--entry', 'pick', opt, '-o', path], check=True)
         assert pick(path, 2, 1, 1) == 42
         assert pick(path, 2, 1, 2) == 4294967295
         for count, row, index in [(0, 0, 0), (2, 2, 0), (2, 0, 3), (2**63//24+1, 0, 0), (2**64-1, 0, 0)]:
@@ -28,13 +28,13 @@ def test(work):
             assert result.returncode == -signal.SIGTRAP, result
     changed = work/'changed.rt'
     changed.write_text(source.read_text().replace('read(rows[i], j)', 'read(rows[i], 0)'))
-    subprocess.run([here/'rattle', 'library', changed, '--entry', 'pick', '-O3', '-o', work/'changed'], check=True)
+    subprocess.run([here/'rattle', 'slice-library', changed, '--entry', 'pick', '-O3', '-o', work/'changed'], check=True)
     assert pick(work/'changed', 2, 1, 1) == 3
     for old, new, message in [('let mut copy', 'let copy', 'mutable array'),
                               ('[0, 1, 2]', '[0, 1]', 'length mismatch'),
                               ('i: usize', 'i: u8', 'expected usize')]:
         changed.write_text(source.read_text().replace(old, new))
-        result = subprocess.run([here/'rattle', 'library', changed, '--entry', 'pick', '-o', work/'bad'],
+        result = subprocess.run([here/'rattle', 'slice-library', changed, '--entry', 'pick', '-o', work/'bad'],
                                 capture_output=True, text=True)
         assert result.returncode and message in result.stderr and not (work/'bad').exists(), result
     print('Slice profile tests passed')

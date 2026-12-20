@@ -1,0 +1,12 @@
+fn widen(x: u16) -> u64 { x as u64 }
+pub fn tally(rows: &[[u16; 4]]) -> u64 {
+    let mut result: u64 = 0;
+    for r in rows {
+        result += widen(r[1]) + widen(r[3]);
+    }
+    result
+}
+pub fn choose(a: u32, b: u32) -> u32 { if a > b { a - b } else { b - a } }
+pub fn read_at(xs: &[u32], i: usize) -> u32 { xs[i] }
+pub fn constant() -> u8 { 19 }
+pub fn rotate_sum(x: u32, y: u32) -> u32 { (x ^ y) & 255 }

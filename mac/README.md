@@ -27,14 +27,16 @@ The tests cover source changes, linking after deleting the source, editing MIR d
 
 ## Official binary MIR
 
-[Bob is_closed](../docs/bob-rtm.md) uses the pinned upstream `.rtm` directly.
-Run `./mac/rattle link mac/fixtures/bob/kernel.rtm -O3 -o build/mir/native3.dylib`.
-The library command for is_closed checks the original source digest before MIR replay.
+The [binary MIR guide](../docs/official-mir.md) covers source export, proof checks and ABI limits.
+Run `./mac/rattle link mac/fixtures/generic/metrics.rtm --entry tally -O3 -o build/tally.dylib`.
+For the [mesh benchmark](../docs/bob-rtm.md), select `--entry is_closed` from
+`mac/fixtures/bob/kernel.rtm`. Use `library SOURCE --official-mir FILE` to check the
+source and MIR hashes against the export receipt.
 
 ## Other slice library entries
 
 The older slice profile remains available for other entries.
-For a small example, run `./mac/rattle library mac/examples/slices.rt --entry pick -O3 -o build/pick.dylib`.
+For a small example, run `./mac/rattle slice-library mac/examples/slices.rt --entry pick -O3 -o build/pick.dylib`.
 This profile uses a restricted typed translation to C++ and LLVM. The reference MIR path is described below.
 
 ## Supported features and limits

@@ -16,3 +16,15 @@ bazel-bin/rattle mir --crate-name kernel --threads 1 --output "$dest/kernel.rtm"
     "$pkg/kernel/src/lib.rt"
 cp "bazel-bin/$pkg/kernel/kernel.theorem" "$dest/kernel.theorem"
 sha256sum "$dest/kernel.rtm" "$dest/kernel.theorem"
+python3 - "$pkg/kernel/src/lib.rt" "$dest/kernel.rtm" "$dest/kernel.theorem" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+source, mir, theorem = map(Path, sys.argv[1:])
+receipt = {'crate': 'kernel'}
+for name, path in [('source', source), ('mir', mir), ('theorem', theorem)]:
+    receipt[name+'_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+Path(str(mir)+'.json').write_text(json.dumps(receipt, indent=2)+'\n')
+PY

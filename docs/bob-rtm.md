@@ -6,19 +6,19 @@ operands and checked arithmetic to LLVM IR. Clang assembles and links a Mach-O
 library. This path has no C++ translation, C++ runtime, Rust compiler or Rosetta
 dependency on the Mac. The observed imports were malloc, calloc, free and bzero.
 
-This is a specialization for [Bob 38c5000](https://github.com/Bndrwe/bob/tree/38c5000dbf6ed1eefd38a730b6f7eb4f13010538/kernel)
+This benchmark uses the [general binary MIR backend](official-mir.md) with [Bob 38c5000](https://github.com/Bndrwe/bob/tree/38c5000dbf6ed1eefd38a730b6f7eb4f13010538/kernel)
 and [Rattle 3237c149](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle).
 The checked-in [MIR fixture](../mac/fixtures/bob/kernel.rtm) is distributed with
-[Bob's license](../mac/fixtures/bob/LICENSE). The compiler rejects changes to the pinned
-MIR. Changes to Bob need a fresh upstream export and a review of the lowering and runtime
-bindings. The Mac does not run the upstream production frontend locally.
+[Bob's license](../mac/fixtures/bob/LICENSE). The compiler selects functions by name and follows their item IDs.
+No benchmark names or artifact hashes are required by the backend. Changes to the
+source need a fresh upstream export. The production frontend still runs on Linux.
 
 ## Replay on Apple Silicon
 
 With Python 3.10+ and Xcode command line tools, from this checkout run
 
 ```sh
-./mac/rattle link mac/fixtures/bob/kernel.rtm -O3 -o build/mir/native3.dylib
+./mac/rattle link mac/fixtures/bob/kernel.rtm --entry is_closed -O3 -o build/mir/native3.dylib
 file build/mir/native3.dylib
 otool -L build/mir/native3.dylib
 nm -u build/mir/native3.dylib
@@ -29,13 +29,13 @@ This needs no Bob checkout. To additionally check a local Bob source file, use
 
 ```sh
 ./mac/rattle library ../bob/kernel/src/lib.rt --entry is_closed \
-  --port-x86-linux -O3 -o build/mir/native3.dylib
+  --official-mir mac/fixtures/bob/kernel.rtm --port-x86-linux -O3 -o build/mir/native3.dylib
 ```
 
 The second command checks the source hash before replaying the same fixture.
 It will not silently translate a changed source file. Both commands write
 `.ll`, `.s` and `.json` sidecars. Supply `--official-mir FILE` to the library
-command to use your own identical export. The C ABI remains
+command to use a fresh export and its adjacent receipt. The C ABI remains
 
 ```c
 #include <stdbool.h>
@@ -63,8 +63,8 @@ bash /path/to/rattle-arm64/bench/export_bob_mir.sh /path/to/output
 
 The [exporter](../bench/export_bob_mir.sh) checks the pinned source, specification
 and proof hashes, requests the official proof targets and runs the upstream
-`rattle mir` command with the core and std interfaces. Transfer `kernel.rtm` and
-`kernel.theorem` to `build/mir/` on the Mac, then run
+`rattle mir` command with the core and std interfaces. Transfer `kernel.rtm`, `kernel.rtm.json`
+and `kernel.theorem` to `build/mir/` on the Mac, then run
 
 ```sh
 ./mac/rattle library ../bob/kernel/src/lib.rt --entry is_closed --port-x86-linux \
@@ -74,8 +74,8 @@ and proof hashes, requests the official proof targets and runs the upstream
 
 The rerun used cached Bazel proof actions. Two exports matched byte for byte.
 The 5,903-byte table of nine packed functions occurs exactly once in the pinned
-theorem at offset 2,043,389. The CLI checks both complete artifact hashes and the
-table match when given the theorem. A different toolchain or theorem serialization
+theorem at offset 2,043,389. The benchmark checks the pinned theorem digest. The CLI checks the
+function table and records the supplied theorem digest. A different toolchain or theorem serialization
 requires review. The manifest records whether the source and theorem were checked.
 It always records `verified: false`. A shared MIR table establishes provenance
 and does not transfer the x86-64 verdict to ARM64.
@@ -85,10 +85,10 @@ and does not transfer the x86-64 verdict to ARM64.
 The [decoder](../mac/rtm.py) follows upstream's packed MIR representation.
 The [emitter](../mac/rtm_llvm.py) walks dependencies starting at is_closed.
 It emits the six reachable functions including in_range, edges, pack, flip and
-contains. The remaining GLB functions are decoded but never lowered.
+contains. The remaining GLB functions are indexed without decoding their bodies.
 The [LLVM runtime](../mac/rtm_runtime.ll) supplies private representations and
 specialized implementations of slice iteration, vector operations, binary search
-and radix sort. It reserves three edge slots per triangle and checks push capacity.
+and radix sort. The compiler counts three pushes in the iterator body and reserves that many slots per row.
 It does not compile arbitrary generic std or core MIR.
 
 Two stable passes handle packed keys with a small varying-bit range. Other inputs
@@ -125,7 +125,7 @@ a fresh checkout. Only the benchmark builds the older C++ adapter and Rust refer
 source mac/env.sh
 export RUSTUP_TOOLCHAIN=nightly-2026-08-15
 python3 bench/bob_native.py --theorem build/mir/kernel.theorem \
-    --previous build/p0/native3.dylib build/mesh/part.obj build/mesh/gear.obj
+    --previous build/generic/baseline.dylib build/mesh/part.obj build/mesh/gear.obj
 ```
 
 All versions agreed on 6,115 meshes. The standalone test also compares 1,500
@@ -136,12 +136,14 @@ Apple M5 Max, median milliseconds over nine rotating rounds after warmup.
 Each mesh has 10,000 triangles in shuffled tetrahedra. Timing includes the foreign call,
 allocation, sorting and validation. Input preparation and compilation are excluded.
 
-| Vertex IDs | Official MIR | Previous C++ translation | Rust |
+| Vertex IDs | General MIR backend | Previous MIR backend (b306e34) | Rust |
 | --- | ---: | ---: | ---: |
-| Dense | 0.289 | 0.310 | 0.410 |
-| Dense near u32 limit | 0.292 | 0.309 | 0.388 |
-| Spaced by 400,003 | 0.462 | 0.527 | 0.393 |
+| Dense | 0.306 | 0.297 | 0.427 |
+| Dense near u32 limit | 0.315 | 0.308 | 0.419 |
+| Spaced by 400,003 | 0.474 | 0.472 | 0.411 |
 
-[Raw samples](benchmarks/bob-rtm.json) use native3 for official MIR, previous for
-the earlier translation, arm3 for the callback adapter and rust for the reference.
-Sorting strategies differ. These numbers describe these meshes and this machine.
+[Raw samples](benchmarks/generic-mir.json) use native3 for the general backend,
+previous for the prior fixed backend, arm3 for the callback adapter and rust for
+the reference. The optimized ARM64 text matched the prior backend byte for byte.
+The medians vary across runs. Sparse IDs remain slower than Rust. The earlier
+[C++ comparison](benchmarks/bob-rtm.json) used a different baseline.

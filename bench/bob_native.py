@@ -24,9 +24,13 @@ def check_sources(bob):
 
 
 def compile_entry(bob, level, digest, theorem=None):
+    if theorem and hashlib.sha256(theorem.read_bytes()).hexdigest() != (
+            '0849990985e224ee27b90f0e2437c8b95652dbe56688377818d428ced5d2e9d1'):
+        raise ValueError('Unexpected benchmark theorem')
     path = out/f'native{level}.dylib'
     subprocess.run([root/'mac/rattle', 'library', bob/'kernel/src/lib.rt',
-                    *(['--theorem', theorem] if theorem else []), '--entry', 'is_closed', '--port-x86-linux', '-O'+level, '-o', path], check=True)
+                    *(['--theorem', theorem] if theorem else []), '--official-mir', root/'mac/fixtures/bob/kernel.rtm',
+                    '--entry', 'is_closed', '--port-x86-linux', '-O'+level, '-o', path], check=True)
     report = json.loads(Path(str(path)+'.json').read_text())
     if report['source_sha256'] != digest or report['binary_sha256'] != hashlib.sha256(path.read_bytes()).hexdigest():
         raise ValueError('Input or library changed during build')

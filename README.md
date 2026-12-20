@@ -85,12 +85,17 @@ The [animation generator](bench/demo.py) goes one step further and deletes its t
 
 ## Language support
 
-**From this checkout** · [Replay Bob’s official binary MIR](docs/bob-rtm.md) directly through LLVM on Apple Silicon.
-The pinned `is_closed` kernel builds without C++ or Rust on the Mac. It has no ARM64 proof verdict.
+[Compile official binary MIR](docs/official-mir.md) directly through LLVM on Apple Silicon.
+Choose a function from a trusted upstream crate. The same backend builds a numeric
+example and [Bob's unmodified mesh check](docs/bob-rtm.md) without C++ or Rust on the Mac.
 
 ```sh
-./mac/rattle link mac/fixtures/bob/kernel.rtm -O3 -o build/mir/native3.dylib
+./mac/rattle link mac/fixtures/generic/metrics.rtm --entry tally -O3 -o build/tally.dylib
+./mac/rattle link mac/fixtures/bob/kernel.rtm --entry is_closed -O3 -o build/mir/native3.dylib
 ```
+
+Optional Z3 checks compare supported scalar MIR with the linked ARM64 instructions.
+The mesh check has partial proofs. Neither path supplies an official ARM64 verdict.
 
 The table below describes the separate text MIR profile.
 
