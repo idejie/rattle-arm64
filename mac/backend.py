@@ -4,13 +4,22 @@ from dataclasses import dataclass
 
 U8 = ('int', 'u8')
 UNSIGNED = {('int', f'u{n}'): n for n in (8, 16, 32, 64)}
+UNSIGNED['usize'] = 64
 WIDTH = {**UNSIGNED, 'unit': 8, 'bool': 8}
 
 
-def integer(text):
-    ty = tuple(text.split())
-    require(ty in UNSIGNED, f'unsupported integer type {text}')
-    return ty
+@dataclass(frozen=True)
+class Aggregate:
+    name: str
+    fields: tuple
+
+
+def ir_type(ty):
+    if ty == 'non_null':
+        return 'ptr'
+    if isinstance(ty, Aggregate):
+        return '{ ' + ', '.join(map(ir_type, ty.fields)) + ' }'
+    return f'i{width(ty)}'
 
 
 def width(ty):
@@ -39,10 +48,61 @@ def body_tree(text):
     return tuple(stack[0])
 
 
+def items(tokens):
+    """Split a MIR cons list without splitting its nested lists."""
+    if tokens == '[]':
+        return []
+    require(tokens and tokens[-1] == '[]', 'missing list terminator')
+    result, part = [], []
+    for token in tokens[:-1]:
+        if token == '∷':
+            require(part, 'empty list item')
+            result.append(tuple(part))
+            part = []
+        else:
+            part.append(token)
+    require(not part, 'missing list separator')
+    return result
+
+
+def resolve(node, terms):
+    if isinstance(node, tuple):
+        if len(node) == 2 and node[0] == 'generic':
+            require(node[1] in terms, f'unsupported MIR type {node}')
+            return terms[node[1]]
+        return tuple(resolve(x, terms) for x in node)
+    return node
+
+
+def type_list(text, terms):
+    return tuple(resolve(t[0] if len(t) == 1 else t, terms)
+                 for t in items(body_tree(text)))
+
+
+def type_table(text, structs):
+    types = {}
+    for i, term in enumerate(items(body_tree(text))):
+        match term:
+            case ('type_term', ty) if ty in WIDTH or ty == 'non_null':
+                types[str(i)] = ty
+            case ('named_term', '4294967296', '[]'):
+                # Never has no inhabitants. Early returns leave dead stores of this type.
+                types[str(i)] = Aggregate('never', ())
+            case ('named_term', name, '[]') if name in structs:
+                types[str(i)] = structs[name]
+            case ('named_term', name, args) if name.isdigit() and isinstance(args, tuple):
+                ids = items(args)
+                # The pinned frontend numbers built-in tuple types by arity.
+                if int(name) == 18446744090889420800 + len(ids):
+                    require(all(len(k) == 1 and k[0] in types for k in ids), 'bad tuple fields')
+                    types[str(i)] = Aggregate(name, tuple(types[k[0]] for k in ids))
+    return types
+
+
 @dataclass
 class Function:
     params: tuple
-    result: tuple
+    result: object
     variables: tuple
     body: tuple
 
@@ -52,22 +112,37 @@ def parse_mir(raw):
     match = re.fullmatch(r'success (\d+) \((.*)\[\]\)', text)
     require(match, 'reference frontend refused or unexpected MIR: ' + text[:220])
     entry, definitions = match.groups()
-    functions = {}
-    header = re.compile(
-        r'RattleReference\.Encoding\.BuiltIn\.of_code (\d+) record \{generics = record '
-        r'\{parameter_count = 0; terms = [^{}]*\}; parameters = ((?:int u\d+ ∷ )*)\[\]; '
-        r'result = (int u\d+); variables = ([^{};]*)\[\]; body = ([^{}]+)\} ∷ ')
+    functions, structs = {}, {}
+    prefix = (r'RattleReference\.Encoding\.BuiltIn\.of_(code|type) (\d+) record '
+              r'\{generics = record \{parameter_count = 0; terms = ([^{}]*)\}; ')
+    header = re.compile(prefix + (
+        r'(?:parameters = ([^;]+); result = ([^;]+); variables = ([^;]+); body = ([^{}]+)'
+        r'|variants = \(([^()]+)\) ∷ \[\]; repr = record \{orders = \[\]; discriminants = \[\]; '
+        r'tag = std\.Option\.none; align = 1; valid = std\.Option\.none\}; hides_niche = std\.Bool\.false)'
+        r'\} ∷ '))
+    records = []
     offset = 0
     while offset < len(definitions):
         m = header.match(definitions, offset)
         require(m, 'unsupported MIR definition: ' + definitions[offset:offset+180])
-        name, params, result, variables, body = m.groups()
-        require(name not in functions, 'duplicate function')
-        inputs = tuple(integer(t) for t in params.split(' ∷ ') if t)
-        locals_ = tuple(tuple(t.split()) if t.startswith('int ') else t
-                        for t in variables.split(' ∷ ') if t)
-        functions[name] = Function(inputs, integer(result), inputs + locals_, body_tree(body))
+        kind, name, table, params, result, variables, body, fields = m.groups()
         offset = m.end()
+        if kind == 'type':
+            require(fields and name not in structs, 'invalid struct')
+            members = type_list(fields, type_table(table, structs))
+            for member in members:
+                ir_type(member)
+            structs[name] = Aggregate(name, members)
+        else:
+            require(body, 'invalid function')
+            records.append((name, table, params, result, variables, body))
+    for name, table, params, result, variables, body in records:
+        require(name not in functions, 'duplicate function')
+        terms = type_table(table, structs)
+        inputs = type_list(params, terms)
+        locals_ = type_list(variables, terms)
+        ret, = type_list(result + ' ∷ []', terms)
+        functions[name] = Function(inputs, ret, inputs + locals_, resolve(body_tree(body), terms))
     require(entry in functions and not functions[entry].params and functions[entry].result == U8,
             'expected main() -> u8')
     return entry, functions
@@ -105,7 +180,7 @@ class Emitter:
 
     def slot(self, n):
         ty = self.storage.get(n, self.local(n))
-        bits = width(ty)
+        bits = ir_type(ty)
         require(self.slots.setdefault(n, bits) == bits, 'inconsistent slot width')
         return ty, '%s' + n
 
@@ -113,17 +188,23 @@ class Emitter:
         match node:
             case ('deref', ('copy', n), ty) if n in self.storage and self.storage[n] == ty:
                 return self.slot(n)
+            case ('field_of', parent, '0', index) if index.isdigit():
+                record, ptr = self.place(parent)
+                require(isinstance(record, Aggregate) and int(index) < len(record.fields),
+                        'invalid field')
+                field = self.instr(f'getelementptr {ir_type(record)}, ptr {ptr}, i32 0, i32 {index}')
+                return record.fields[int(index)], field
         raise ValueError(f'unsupported place {node}')
 
     def read(self, location):
         ty, ptr = location
-        return ty, self.instr(f'load i{width(ty)}, ptr {ptr}')
+        return ty, self.instr(f'load {ir_type(ty)}, ptr {ptr}')
 
     def write(self, location, value):
         ty, ptr = location
         actual, arg = value
         require(actual == ty, f'cannot store {actual} in {ty}')
-        self.emit(f'store i{width(ty)} {arg}, ptr {ptr}')
+        self.emit(f'store {ir_type(ty)} {arg}, ptr {ptr}')
 
     def checked(self, node, expected):
         ty, value = self.value(node)
@@ -137,6 +218,19 @@ class Emitter:
 
     def value(self, node):
         match node:
+            case ('function_pointer', ('function', target, '[]')) if target in self.functions:
+                return 'non_null', '@rt' + target
+            case ('unary', 'not', 'bool', arg):
+                x = self.checked(arg, 'bool')
+                return 'bool', self.instr(f'xor i8 {x}, 1')
+            case ('construct', Aggregate() as ty, '0', args):
+                values = items(args)
+                require(len(values) == len(ty.fields), 'invalid field count')
+                result = 'poison'
+                for i, (field, value) in enumerate(zip(ty.fields, values)):
+                    x = self.checked(value, field)
+                    result = self.instr(f'insertvalue {ir_type(ty)} {result}, {ir_type(field)} {x}, {i}')
+                return ty, result
             case ('constant', ty, n) if ty in WIDTH and n.isdigit():
                 limit = 1 if ty == 'unit' else 2 if ty == 'bool' else 1 << width(ty)
                 require(int(n) < limit, f'constant out of range for {ty}')
@@ -182,7 +276,8 @@ class Emitter:
             case ('seq', first, rest):
                 self.statement(first)
                 self.statement(rest)
-            case ('with_storage', n, ty, inner) if ty in WIDTH and n not in self.storage:
+            case ('with_storage', n, ty, inner) if n not in self.storage and (
+                    ty in WIDTH or ty == 'non_null' or isinstance(ty, Aggregate)):
                 require(self.local(n) == 'non_null', 'expected storage pointer')
                 self.storage[n] = ty
                 self.statement(inner)
@@ -193,19 +288,24 @@ class Emitter:
                 require(n not in self.storage, 'cannot assign storage pointer')
                 self.write(self.slot(n), self.value(arg))
             case ('call', n, ('function', target, '[]'), args) if target in self.functions:
-                parts, arg = [], []
-                for token in (() if args == '[]' else args):
-                    if token == '∷':
-                        parts.append(tuple(arg))
-                        arg = []
-                    else:
-                        arg.append(token)
+                parts = items(args)
                 fn = self.functions[target]
-                require((args == '[]' or arg == ['[]']) and len(parts) == len(fn.params), 'bad call')
-                params = ', '.join(f'i{width(t)} {self.checked(x, t)}' for x, t in zip(parts, fn.params))
-                result = self.instr(f'call i{width(fn.result)} @rt{target}({params})')
+                require(len(parts) == len(fn.params), 'bad call')
+                params = ', '.join(f'{ir_type(t)} {self.checked(x, t)}' for x, t in zip(parts, fn.params))
+                result = self.instr(f'call {ir_type(fn.result)} @rt{target}({params})')
                 require(n not in self.storage, 'cannot assign storage pointer')
                 self.write(self.slot(n), (fn.result, result))
+            case ('call', n, ('indirect', pointer), args) if n not in self.storage:
+                # Text MIR erases callback signatures. Accept scalar calls from
+                # trusted, type-checked input only, with no aggregate ABI assumptions.
+                target = self.checked(pointer, 'non_null')
+                values = [self.value(arg) for arg in items(args)]
+                ret = self.local(n)
+                require(ret in UNSIGNED and all(t in UNSIGNED for t, _ in values),
+                        'unsupported callback signature')
+                params = ', '.join(f'{ir_type(t)} {x}' for t, x in values)
+                result = self.instr(f'call {ir_type(ret)} {target}({params})')
+                self.write(self.slot(n), (ret, result))
             case ('block' | 'loop' as kind, body):
                 dest = self.fresh()
                 if kind == 'loop':
@@ -229,7 +329,7 @@ class Emitter:
                 self.emit('br label %' + self.labels[-1-int(depth)])
                 self.label(self.fresh())  # dead continuation until the next enclosing join
             case ('return', arg):
-                self.emit(f'ret i{width(self.fn.result)} {self.checked(arg, self.fn.result)}')
+                self.emit(f'ret {ir_type(self.fn.result)} {self.checked(arg, self.fn.result)}')
                 self.label(self.fresh())
             case 'unreachable':
                 self.emit('br label %fault')
@@ -239,7 +339,7 @@ class Emitter:
 
     def function(self, name):
         self.fn = fn = self.functions[name]
-        args = ', '.join(f'i{width(t)} %a{i}' for i, t in enumerate(fn.params))
+        args = ', '.join(f'{ir_type(t)} %a{i}' for i, t in enumerate(fn.params))
         for i, t in enumerate(fn.params):
             self.write(self.slot(str(i)), (t, f'%a{i}'))
         self.statement(fn.body)
@@ -247,8 +347,8 @@ class Emitter:
         self.label('fault')
         self.emit('call void @llvm.trap()')
         self.emit('unreachable')
-        slots = [f'  %s{i} = alloca i{self.slots[i]}' for i in sorted(self.slots, key=int)]
-        return '\n'.join([f'define internal i{width(fn.result)} @rt{name}({args}) {{', 'entry:', *slots, *self.lines, '}'])
+        slots = [f'  %s{i} = alloca {self.slots[i]}' for i in sorted(self.slots, key=int)]
+        return '\n'.join([f'define internal {ir_type(fn.result)} @rt{name}({args}) {{', 'entry:', *slots, *self.lines, '}'])
 
 
 def llvm(raw):

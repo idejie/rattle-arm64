@@ -1,6 +1,6 @@
 # Compiling small Rattle programs on Apple Silicon
 
-This experimental backend supports a scalar subset of Rattle. Install the Xcode command line tools, Python 3.10 or later, and Git on an ARM64 Mac. Run `./mac/setup.sh` from the repository root to prepare the toolchain at upstream revision `3237c149`.
+This experimental backend supports a small subset of Rattle. Install the Xcode command line tools, Python 3.10 or later, and Git on an ARM64 Mac. Run `./mac/setup.sh` from the repository root to prepare the toolchain at upstream revision `3237c149`.
 
 ## Build and run
 
@@ -31,7 +31,9 @@ The tests cover source changes, linking after deleting the source, editing MIR d
 - The `.mir` file records the entry ID and the list of `Definition` values printed by AnTT `nf`. The `of_code` entries contain `RattleLanguage.Syntax.Function` values. This text format depends on the upstream revision. The `link` command reads MIR alone and never invokes rustc.
 - `backend.py` emits typed LLVM stack slots and structured control flow. Functions support unsigned 8-, 16-, 32- and 64-bit integers, casts, comparisons, direct calls, and some branches and loops. Narrowing casts discard high bits. Checked addition, subtraction and multiplication trap on overflow. Division and remainder trap on zero.
 - `build` and `link` accept `-O0` (default) through `-O3`. For a full-width example, see the [Bob edge benchmark](../docs/bob-edges.md).
-- The reference frontend checks types and layouts using x86-64 layout assumptions. The backend lacks a general Darwin ABI, pointers, standard library support, and concurrency. It skips the main compiler’s borrow checker, contract proofs, and machine-code verification. The examples leave `ensures` clauses unproved and unchecked at runtime. Use only trusted local inputs.
+- The backend also handles 64-bit `usize`, boolean arguments and results, early returns, non-generic single-variant structs with default representation, and tuples. LLVM records are internal values. No external struct layout is promised. Function pointers support unsigned scalar calls. Reference text MIR erases callback signatures, so indirect calls depend on trusted frontend output and matching host signatures.
+- The [Bob mesh checker](../docs/bob-mesh.md) uses these features with bounds-checked native buffer callbacks.
+- The reference frontend checks types and layouts using x86-64 layout assumptions. The backend lacks a general Darwin ABI, data pointers, standard library support, and concurrency. It skips the main compiler’s borrow checker, contract proofs, and machine-code verification. The examples leave `ensures` clauses unproved and unchecked at runtime. Use only trusted local inputs.
 
 ## Bootstrap and syntax checks
 

@@ -1,0 +1,59 @@
+// The runner prepends Bob's original pack and flip. Callback indices count
+// individual corners. The host owns both buffers and sorts between phases.
+struct Triangle { a: u32, b: u32, c: u32 }
+
+fn in_range(t: Triangle, n: u32) -> bool {
+    t.a < n && t.b < n && t.c < n
+}
+
+fn build_edges(ctx: usize, read: fn(usize, usize) -> u32, write: fn(usize, usize, u64) -> u64,
+               count: usize, vertices: u32) -> bool {
+    let mut i: usize = 0;
+    while i < count {
+        let t = Triangle { a: read(ctx, i), b: read(ctx, i + 1), c: read(ctx, i + 2) };
+        if !in_range(t, vertices) { return false; }
+        write(ctx, i, pack(t.a, t.b));
+        write(ctx, i + 1, pack(t.b, t.c));
+        write(ctx, i + 2, pack(t.c, t.a));
+        i += 3;
+    }
+    true
+}
+
+fn contains(ctx: usize, read: fn(usize, usize) -> u64, count: usize, key: u64) -> bool {
+    if count == 0 { return false; }
+    let mut base: usize = 0;
+    let mut size = count;
+    while size > 1 {
+        let half = size / 2;
+        let mid = base + half;
+        if read(ctx, mid) <= key { base = mid; }
+        size = size - half;
+    }
+    read(ctx, base) == key
+}
+
+fn check_edges(ctx: usize, read: fn(usize, usize) -> u64, count: usize) -> bool {
+    let mut i: usize = 1;
+    while i < count {
+        if read(ctx, i - 1) == read(ctx, i) { return false; }
+        i += 1;
+    }
+    // Distinct forward edges map injectively to reverse edges. Equal
+    // cardinalities then make the mapping onto the entire reverse set.
+    let mut forward: usize = 0;
+    let mut j: usize = 0;
+    while j < count {
+        let key = read(ctx, j);
+        let back = flip(key);
+        if back == key { return false; }
+        if key < back {
+            if !contains(ctx, read, count, back) { return false; }
+            forward += 1;
+        }
+        j += 1;
+    }
+    forward == count - forward
+}
+
+fn main() -> u8 { 0 }
