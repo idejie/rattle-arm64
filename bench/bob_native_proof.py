@@ -1,5 +1,5 @@
 """Independent arithmetic obligations for the ARM64 slice and sorting runtime."""
-from z3 import And, BitVecs, Concat, Extract, Ints, Not, Or, Solver, ULT, ULE, sat, unsat
+from z3 import And, LShR, BitVecs, Concat, Extract, Ints, Not, Or, Solver, ULT, ULE, sat, unsat
 
 
 def prove(name, hypotheses, conclusion, expected=unsat):
@@ -53,3 +53,20 @@ prove('search window and termination', window + [size > 1],
       And(mid < n, 1 <= size-half, size-half < size, mid+size-half <= n,
           Or(And(mid <= pos, pos < mid+size-half), And(mid > pos, pos < base+size-half))))
 prove('final matching index', window + [size == 1], base == pos)
+
+# Binary MIR runtime uses 64-bit counts and six 11-bit passes for sparse keys.
+limit = (2**63-1)//8
+prove('64-bit histogram offsets', [total <= limit, 0 <= start, 0 <= used,
+      used < freq, start+freq <= total],
+      And((start+used)*8+7 < 2**63, start+freq <= limit))
+mask = (a | b | other) ^ (a & b & other)
+prove('varying bits preserve order', [], ULE(a,b) == ULE(a & mask,b & mask))
+# Induct on stable passes. A tie on this digit preserves the lower-digit ordering.
+less_equal = True
+for shift in range(0,64,11):
+    digit_a = LShR(a,shift) & 2047
+    digit_b = LShR(b,shift) & 2047
+    less_equal = Or(ULT(digit_a,digit_b), And(digit_a == digit_b, less_equal))
+    lower_mask = (1 << min(64,shift+11))-1
+    prove(f'pass {shift//11+1} order', [], less_equal == ULE(a & lower_mask,b & lower_mask))
+prove('all sparse digits covered', [], less_equal == ULE(a,b))

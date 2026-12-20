@@ -133,6 +133,8 @@ def compare(paths, extra=None, timings=out/"timings.json"):
     times = {'arm3': [], 'rust': []}
     if extra:
         times['native3'] = []
+        if 'previous' in extra:
+            times['previous'] = []
         # Exercise dense sort, sparse fallback and duplicates on larger buffers.
         check(faces, 10000, True)
         check(faces[:-1], 10000, False)

@@ -1,4 +1,7 @@
-# Compile Bob's original is_closed on Apple Silicon
+# Historical slice translation benchmark
+
+This page describes commit 5ae3e4e. The current [official binary MIR path](bob-rtm.md)
+replaces this translation for is_closed. Use the current instructions for new builds.
 
 The source build of `mac/rattle` accepts the unedited
 [Bob kernel at 38c5000](https://github.com/Bndrwe/bob/blob/38c5000dbf6ed1eefd38a730b6f7eb4f13010538/kernel/src/lib.rt).

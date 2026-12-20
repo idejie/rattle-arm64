@@ -25,9 +25,15 @@ python3 mac/test_native.py
 
 The tests cover source changes, linking after deleting the source, editing MIR directly, boundary values, overflow, and invalid inputs. Overflow should trigger `SIGTRAP`. Check the compiler exit status before running the binary. A failed build leaves any earlier executable at the same path intact.
 
-## Slice library profile
+## Official binary MIR
 
-See [Bob's original mesh checker](../docs/bob-native.md) for the separate library path and ABI.
+[Bob is_closed](../docs/bob-rtm.md) uses the pinned upstream `.rtm` directly.
+Run `./mac/rattle link mac/fixtures/bob/kernel.rtm -O3 -o build/mir/native3.dylib`.
+The library command for is_closed checks the original source digest before MIR replay.
+
+## Other slice library entries
+
+The older slice profile remains available for other entries.
 For a small example, run `./mac/rattle library mac/examples/slices.rt --entry pick -O3 -o build/pick.dylib`.
 This profile uses a restricted typed translation to C++ and LLVM. The reference MIR path is described below.
 

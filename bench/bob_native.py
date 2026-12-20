@@ -9,7 +9,7 @@ import subprocess
 import bob_mesh as mesh
 
 root = mesh.root
-out = root/'build/p0'
+out = root/'build/mir'
 
 
 def check_sources(bob):
@@ -23,15 +23,21 @@ def check_sources(bob):
     return expected['kernel/src/lib.rt']
 
 
-def compile_entry(bob, level, digest):
+def compile_entry(bob, level, digest, theorem=None):
     path = out/f'native{level}.dylib'
     subprocess.run([root/'mac/rattle', 'library', bob/'kernel/src/lib.rt',
-                    '--entry', 'is_closed', '--port-x86-linux', '-O'+level, '-o', path], check=True)
+                    *(['--theorem', theorem] if theorem else []), '--entry', 'is_closed', '--port-x86-linux', '-O'+level, '-o', path], check=True)
     report = json.loads(Path(str(path)+'.json').read_text())
     if report['source_sha256'] != digest or report['binary_sha256'] != hashlib.sha256(path.read_bytes()).hexdigest():
         raise ValueError('Input or library changed during build')
-    if set(report['contracts']) != {'in_range', 'edges', 'contains', 'pack', 'flip', 'is_closed'} or not all(report['contracts'].values()):
-        raise ValueError('Missing kernel contracts')
+    if not report['source_checked'] or (theorem and not report['theorem_table_matched']):
+        raise ValueError('Missing MIR provenance')
+    if 'libc++' in subprocess.check_output(['otool', '-L', path], text=True):
+        raise ValueError('Unexpected C++ linkage')
+    return load_native(path)
+
+
+def load_native(path):
     if subprocess.check_output(['lipo', '-archs', path]).strip() != b'arm64':
         raise ValueError('Expected native ARM64')
     fn = ct.CDLL(str(path)).rattle_entry
@@ -49,12 +55,14 @@ def compile_entry(bob, level, digest):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bob', type=Path, default=root.parent/'bob')
+    parser.add_argument('--theorem', type=Path)
+    parser.add_argument('--previous', type=Path, help='Optional prior local library for comparison')
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('obj', nargs='*', type=Path)
     args = parser.parse_args()
     out.mkdir(parents=True, exist_ok=True)
     digest = check_sources(args.bob)
-    fast = compile_entry(args.bob, '3', digest)
+    fast = compile_entry(args.bob, '3', digest, args.theorem)
     if args.inspect:
         if not args.obj:
             parser.error('Please specify at least one OBJ file')
@@ -64,7 +72,10 @@ if __name__ == '__main__':
             print(json.dumps(dict(file=str(path), vertices=n, triangles=len(faces),
                                   closed=fast(data, len(data), n))))
     else:
-        slow = compile_entry(args.bob, '0', digest)
+        slow = compile_entry(args.bob, '0', digest, args.theorem)
         mesh.build(args.bob, False)
-        mesh.compare(args.obj, {'native0': slow, 'native3': fast}, out/'timings.json')
+        versions = {'native0': slow, 'native3': fast}
+        if args.previous:
+            versions['previous'] = load_native(args.previous)
+        mesh.compare(args.obj, versions, out/'timings.json')
     check_sources(args.bob)

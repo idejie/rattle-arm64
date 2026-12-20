@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a reference-MIR program or a slice library on Apple Silicon."""
+"""Build from reference text MIR or pinned official binary MIR on Apple Silicon."""
 import argparse
 import json
 import platform
@@ -44,6 +44,8 @@ def main():
                         help='Clang optimization level (default 0)')
     parser.add_argument('--entry', help='Public function for the slice library profile')
     parser.add_argument('--port-x86-linux', action='store_true', help='Explicitly retarget a Linux-only source file')
+    parser.add_argument('--official-mir', type=Path, help='Pinned Bob .rtm from upstream rattle mir')
+    parser.add_argument('--theorem', type=Path, help='Check the official Bob theorem function table')
     args = parser.parse_args()
     require((platform.system(),platform.machine()) == ('Darwin','arm64'), 'need Apple Silicon')
     out = args.output.absolute()
@@ -55,6 +57,18 @@ def main():
         targets.append(mir)
     require(all(t.resolve() != args.input.resolve() for t in targets), 'output conflicts with input')
     print('Experimental ARM64 build. Contracts and machine code are NOT verified.', file=sys.stderr)
+    replay = args.command == 'link' and args.input.suffix == '.rtm'
+    if replay or (args.command == 'library' and args.entry == 'is_closed'):
+        from rtm_llvm import build
+        if replay:
+            require(not (args.official_mir or args.port_x86_linux or args.entry),
+                    'use link FILE.rtm [--theorem FILE] for binary MIR')
+            build(None, out, args.O, args.input, args.theorem)
+        else:
+            require(args.port_x86_linux, 'Bob declares x86 Linux; specify --port-x86-linux')
+            build(args.input, out, args.O, args.official_mir, args.theorem)
+        return
+    require(not args.official_mir and not args.theorem, 'expected Bob is_closed or link FILE.rtm')
     if args.command == 'library':
         from slices import build
         require(args.entry, 'library requires --entry')

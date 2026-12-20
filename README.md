@@ -85,9 +85,14 @@ The [animation generator](bench/demo.py) goes one step further and deletes its t
 
 ## Language support
 
-**From source** · [Compile Bob’s original is_closed](docs/bob-native.md) as an ARM64 library.
-The opt-in slice profile supports borrowed triangle rows, checked indexing and a small vector runtime.
-It uses C++17 and LLVM after grammar validation. The table below describes the reference MIR profile.
+**From this checkout** · [Replay Bob’s official binary MIR](docs/bob-rtm.md) directly through LLVM on Apple Silicon.
+The pinned `is_closed` kernel builds without C++ or Rust on the Mac. It has no ARM64 proof verdict.
+
+```sh
+./mac/rattle link mac/fixtures/bob/kernel.rtm -O3 -o build/mir/native3.dylib
+```
+
+The table below describes the separate text MIR profile.
 
 | Supported today | Outside the current subset |
 | --- | --- |
