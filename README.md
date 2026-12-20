@@ -18,7 +18,7 @@
 This independent, experimental backend connects [Rattle’s reference frontend](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference) to LLVM. You can inspect every step from source to a native macOS executable, then rebuild from the saved intermediate representation (MIR) alone.
 
 > [!IMPORTANT]
-> The Mac backend supports a small `u8` subset. It skips borrow checking, contract proofs, and machine-code verification. Use trusted inputs only.
+> The Mac backend supports a small unsigned integer subset. It skips borrow checking, contract proofs, and machine-code verification. Use trusted inputs only.
 
 ## Quick start
 
@@ -87,15 +87,19 @@ The [animation generator](bench/demo.py) goes one step further and deletes its t
 
 | Supported today | Outside the current subset |
 | --- | --- |
-| `u8` arguments, return values, constants, and locals | Aggregates, pointers, and floating point |
-| Checked addition, subtraction, multiplication, and comparisons | Division and SIMD |
+| `u8`, `u16`, `u32`, `u64` arguments, results, locals, and casts | Aggregates, pointers, and floating point |
+| Checked arithmetic, unsigned division, remainder, and comparisons | Signed arithmetic and SIMD |
 | Direct calls, selected branches and loops | Threads and the standard library |
+
+The downloadable alpha.1 preview is limited to `u8`. Build from source for wider integers and `-O3`. The entry point remains `fn main() -> u8`.
 
 The reference frontend still assumes x86-64 data layouts. The backend handles these scalar examples without implementing the full Darwin ABI. See the [compiler guide](mac/README.md) for details.
 
 Run `python3 mac/test_native.py` to check the [examples](mac/examples), MIR replay, boundary values, overflow traps, and diagnostics.
 
 ## Benchmarks
+
+[Bob edge functions](docs/bob-edges.md) · On an M5 Max, optimized Rattle and Rust both averaged about 0.45 ns per call in the median run for packing and reversing an edge. The experiment checks the linked ARM64 instructions against two specifications and runs Bob’s official proof separately on Linux.
 
 On one **Apple M5 Max**, the x86-64 builds of two functions took **1.30–1.75× as long** under Rosetta as the native ARM64 builds of the same MIR. Native `flg` timings were within 0.4% of Rust in both runs. The `mod_rm` timings varied more between runs.
 

@@ -3,7 +3,19 @@ import re
 from dataclasses import dataclass
 
 U8 = ('int', 'u8')
-SCALAR = (U8, 'unit', 'bool')
+UNSIGNED = {('int', f'u{n}'): n for n in (8, 16, 32, 64)}
+WIDTH = {**UNSIGNED, 'unit': 8, 'bool': 8}
+
+
+def integer(text):
+    ty = tuple(text.split())
+    require(ty in UNSIGNED, f'unsupported integer type {text}')
+    return ty
+
+
+def width(ty):
+    require(ty in WIDTH, f'unsupported scalar type {ty}')
+    return WIDTH[ty]
 
 
 def require(condition, message):
@@ -29,7 +41,9 @@ def body_tree(text):
 
 @dataclass
 class Function:
-    argc: int
+    params: tuple
+    result: tuple
+    variables: tuple
     body: tuple
 
 
@@ -41,25 +55,30 @@ def parse_mir(raw):
     functions = {}
     header = re.compile(
         r'RattleReference\.Encoding\.BuiltIn\.of_code (\d+) record \{generics = record '
-        r'\{parameter_count = 0; terms = [^{}]*\}; parameters = ((?:int u8 ∷ )*)\[\]; '
-        r'result = int u8; variables = [^{};]*; body = ([^{}]+)\} ∷ ')
-    while definitions:
-        m = header.match(definitions)
-        require(m, 'only non-generic u8 functions are supported: ' + definitions[:240])
-        name, params, body = m.groups()
+        r'\{parameter_count = 0; terms = [^{}]*\}; parameters = ((?:int u\d+ ∷ )*)\[\]; '
+        r'result = (int u\d+); variables = ([^{};]*)\[\]; body = ([^{}]+)\} ∷ ')
+    offset = 0
+    while offset < len(definitions):
+        m = header.match(definitions, offset)
+        require(m, 'unsupported MIR definition: ' + definitions[offset:offset+180])
+        name, params, result, variables, body = m.groups()
         require(name not in functions, 'duplicate function')
-        functions[name] = Function(params.count('∷'), body_tree(body))
-        definitions = definitions[m.end():]
-    require(entry in functions and not functions[entry].argc, 'invalid main')
+        inputs = tuple(integer(t) for t in params.split(' ∷ ') if t)
+        locals_ = tuple(tuple(t.split()) if t.startswith('int ') else t
+                        for t in variables.split(' ∷ ') if t)
+        functions[name] = Function(inputs, integer(result), inputs + locals_, body_tree(body))
+        offset = m.end()
+    require(entry in functions and not functions[entry].params and functions[entry].result == U8,
+            'expected main() -> u8')
     return entry, functions
 
 
 class Emitter:
-    """Byte locals and scoped stack slots. Branch depths count only blocks and loops."""
+    """Typed locals and scoped stack slots. Branch depths count only blocks and loops."""
     def __init__(self, functions):
         self.functions = functions
         self.lines = []
-        self.slots = set()
+        self.slots = {}
         self.storage = {}
         self.labels = []
         self.serial = 0
@@ -79,10 +98,16 @@ class Emitter:
     def label(self, name):
         self.lines.append(name + ':')
 
+    def local(self, n):
+        require(isinstance(n, str) and n.isdigit() and int(n) < len(self.fn.variables),
+                f'invalid local {n}')
+        return self.fn.variables[int(n)]
+
     def slot(self, n):
-        require(isinstance(n, str) and n.isdigit(), 'invalid local')
-        self.slots.add(n)
-        return '%s' + n
+        ty = self.storage.get(n, self.local(n))
+        bits = width(ty)
+        require(self.slots.setdefault(n, bits) == bits, 'inconsistent slot width')
+        return ty, '%s' + n
 
     def place(self, node):
         match node:
@@ -90,32 +115,64 @@ class Emitter:
                 return self.slot(n)
         raise ValueError(f'unsupported place {node}')
 
+    def read(self, location):
+        ty, ptr = location
+        return ty, self.instr(f'load i{width(ty)}, ptr {ptr}')
+
+    def write(self, location, value):
+        ty, ptr = location
+        actual, arg = value
+        require(actual == ty, f'cannot store {actual} in {ty}')
+        self.emit(f'store i{width(ty)} {arg}, ptr {ptr}')
+
+    def checked(self, node, expected):
+        ty, value = self.value(node)
+        require(ty == expected, f'expected {expected}, got {ty}')
+        return value
+
+    def guard(self, test):
+        ok = self.fresh()
+        self.emit(f'br i1 {test}, label %{ok}, label %fault')
+        self.label(ok)
+
     def value(self, node):
         match node:
-            case ('constant', ty, n) if ty in SCALAR and n.isdigit() and int(n) <= 255:
-                return n
+            case ('constant', ty, n) if ty in WIDTH and n.isdigit():
+                limit = 1 if ty == 'unit' else 2 if ty == 'bool' else 1 << width(ty)
+                require(int(n) < limit, f'constant out of range for {ty}')
+                return ty, n
             case ('copy', n) if n not in self.storage:
-                return self.instr(f'load i8, ptr {self.slot(n)}')
+                return self.read(self.slot(n))
             case ('load', place):
-                return self.instr(f'load i8, ptr {self.place(place)}')
+                return self.read(self.place(place))
             case ('operand', arg):
                 return self.value(arg)
-            case ('binary', op, ty, left, right) if ty == U8:
-                a, b = self.value(left), self.value(right)
+            case ('cast', src, dst, arg) if src in UNSIGNED and dst in UNSIGNED:
+                value = self.checked(arg, src)
+                a, b = width(src), width(dst)
+                if a == b:
+                    return dst, value
+                op = 'zext' if a < b else 'trunc'
+                return dst, self.instr(f'{op} i{a} {value} to i{b}')
+            case ('binary', op, ty, left, right) if ty in UNSIGNED:
+                a, b = self.checked(left, ty), self.checked(right, ty)
+                bits = width(ty)
                 if op in ('eq', 'ne', 'lt', 'le', 'gt', 'ge'):
                     pred = op if op in ('eq', 'ne') else 'u' + op
-                    test = self.instr(f'icmp {pred} i8 {a}, {b}')
-                    return self.instr(f'zext i1 {test} to i8')
-                if op in (('mul','strict'), ('add','strict'), ('sub','strict')):
-                    # A u8 product fits in i16. Underflow also fails the unsigned range test.
-                    x = self.instr(f'zext i8 {a} to i16')
-                    y = self.instr(f'zext i8 {b} to i16')
-                    z = self.instr(f'{op[0]} i16 {x}, {y}')
-                    safe = self.instr(f'icmp ule i16 {z}, 255')
-                    ok = self.fresh()
-                    self.emit(f'br i1 {safe}, label %{ok}, label %fault')
-                    self.label(ok)
-                    return self.instr(f'trunc i16 {z} to i8')
+                    test = self.instr(f'icmp {pred} i{bits} {a}, {b}')
+                    return 'bool', self.instr(f'zext i1 {test} to i8')
+                if op in (('div', 'strict'), ('rem', 'strict')):
+                    self.guard(self.instr(f'icmp ne i{bits} {b}, 0'))
+                    return ty, self.instr(f'u{op[0]} i{bits} {a}, {b}')
+                if op in (('mul', 'strict'), ('add', 'strict'), ('sub', 'strict')):
+                    # The full product fits at double width. Unsigned underflow
+                    # wraps at that width and also exceeds the narrow maximum.
+                    wide = 2 * bits
+                    x = self.instr(f'zext i{bits} {a} to i{wide}')
+                    y = self.instr(f'zext i{bits} {b} to i{wide}')
+                    z = self.instr(f'{op[0]} i{wide} {x}, {y}')
+                    self.guard(self.instr(f'icmp ule i{wide} {z}, {(1 << bits)-1}'))
+                    return ty, self.instr(f'trunc i{wide} {z} to i{bits}')
         raise ValueError(f'unsupported MIR value {node}')
 
     def statement(self, node):
@@ -125,14 +182,16 @@ class Emitter:
             case ('seq', first, rest):
                 self.statement(first)
                 self.statement(rest)
-            case ('with_storage', n, ty, inner) if ty in SCALAR and n not in self.storage:
+            case ('with_storage', n, ty, inner) if ty in WIDTH and n not in self.storage:
+                require(self.local(n) == 'non_null', 'expected storage pointer')
                 self.storage[n] = ty
                 self.statement(inner)
                 del self.storage[n]
             case ('store', place, arg):
-                self.emit(f'store i8 {self.value(arg)}, ptr {self.place(place)}')
+                self.write(self.place(place), self.value(arg))
             case ('assign', n, arg):
-                self.emit(f'store i8 {self.value(arg)}, ptr {self.slot(n)}')
+                require(n not in self.storage, 'cannot assign storage pointer')
+                self.write(self.slot(n), self.value(arg))
             case ('call', n, ('function', target, '[]'), args) if target in self.functions:
                 parts, arg = [], []
                 for token in (() if args == '[]' else args):
@@ -141,11 +200,12 @@ class Emitter:
                         arg = []
                     else:
                         arg.append(token)
-                require((args == '[]' or arg == ['[]']) and
-                        len(parts) == self.functions[target].argc, 'bad call')
-                params = ', '.join('i8 ' + self.value(x) for x in parts)
-                result = self.instr(f'call i8 @rt{target}({params})')
-                self.emit(f'store i8 {result}, ptr {self.slot(n)}')
+                fn = self.functions[target]
+                require((args == '[]' or arg == ['[]']) and len(parts) == len(fn.params), 'bad call')
+                params = ', '.join(f'i{width(t)} {self.checked(x, t)}' for x, t in zip(parts, fn.params))
+                result = self.instr(f'call i{width(fn.result)} @rt{target}({params})')
+                require(n not in self.storage, 'cannot assign storage pointer')
+                self.write(self.slot(n), (fn.result, result))
             case ('block' | 'loop' as kind, body):
                 dest = self.fresh()
                 if kind == 'loop':
@@ -158,7 +218,7 @@ class Emitter:
                 self.label(dest if kind == 'block' else self.fresh())
             case ('cond', test, yes, no):
                 a, b, join = self.fresh(), self.fresh(), self.fresh()
-                flag = self.instr(f'icmp ne i8 {self.value(test)}, 0')
+                flag = self.instr(f"icmp ne i8 {self.checked(test, 'bool')}, 0")
                 self.emit(f'br i1 {flag}, label %{a}, label %{b}')
                 for label, branch in ((a, yes), (b, no)):
                     self.label(label)
@@ -169,7 +229,7 @@ class Emitter:
                 self.emit('br label %' + self.labels[-1-int(depth)])
                 self.label(self.fresh())  # dead continuation until the next enclosing join
             case ('return', arg):
-                self.emit(f'ret i8 {self.value(arg)}')
+                self.emit(f'ret i{width(self.fn.result)} {self.checked(arg, self.fn.result)}')
                 self.label(self.fresh())
             case 'unreachable':
                 self.emit('br label %fault')
@@ -178,17 +238,17 @@ class Emitter:
                 raise ValueError(f'unsupported MIR statement {str(node)[:150]}')
 
     def function(self, name):
-        fn = self.functions[name]
-        args = ', '.join(f'i8 %a{i}' for i in range(fn.argc))
-        for i in range(fn.argc):
-            self.emit(f'store i8 %a{i}, ptr {self.slot(str(i))}')
+        self.fn = fn = self.functions[name]
+        args = ', '.join(f'i{width(t)} %a{i}' for i, t in enumerate(fn.params))
+        for i, t in enumerate(fn.params):
+            self.write(self.slot(str(i)), (t, f'%a{i}'))
         self.statement(fn.body)
         self.emit('br label %fault')
         self.label('fault')
         self.emit('call void @llvm.trap()')
         self.emit('unreachable')
-        slots = [f'  %s{i} = alloca i8' for i in sorted(self.slots, key=int)]
-        return '\n'.join([f'define internal i8 @rt{name}({args}) {{', 'entry:', *slots, *self.lines, '}'])
+        slots = [f'  %s{i} = alloca i{self.slots[i]}' for i in sorted(self.slots, key=int)]
+        return '\n'.join([f'define internal i{width(fn.result)} @rt{name}({args}) {{', 'entry:', *slots, *self.lines, '}'])
 
 
 def llvm(raw):

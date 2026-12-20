@@ -53,7 +53,25 @@ with TemporaryDirectory() as work:
     for name, body, reason in [
         ('syntax','let = ;','reference frontend: failure'),
         ('type','true','reference frontend: failure'),
-        ('division','24 / 2','unsupported MIR value')]:
+        ('float','let x: f64 = 1.0; 42','unsupported MIR statement')]:
         src = d/(name+'.rt')
         src.write_text('fn main() -> u8 { '+body+' }')
         compile_program(src,d/name,error=reason)
+
+    for name, body, expected in [
+        ('division', '24 / 2', 12),
+        ('wide', 'let n: u64 = 18446744073709551615; ((n / 4294967296) % 256) as u8', 255),
+        ('cast', 'let n: u16 = 65535; ((n as u32) as u64) as u8', 255),
+        ('cmp', 'let x: u32 = 4294967295; if x > 2147483648 { 9 } else { 2 }', 9),
+        ('divzero', 'let d: u64 = 0; (1 / d) as u8', -signal.SIGTRAP),
+        ('remzero', 'let d: u32 = 0; (9 % d) as u8', -signal.SIGTRAP),
+        ('add64', 'let n: u64 = 18446744073709551615; (n + 1) as u8', -signal.SIGTRAP),
+        ('mul64', 'let n: u64 = 4294967296; (n * n) as u8', -signal.SIGTRAP),
+        ('sub32', 'let n: u32 = 0; (n - 1) as u8', -signal.SIGTRAP),
+    ]:
+        src.write_text('fn main() -> u8 { ' + body + ' }')
+        compile_program(src, d/name)
+        run(d/name, expected)
+        subprocess.run([here/'rattle', 'link', '-O3', d/(name+'.mir'), '-o', d/name],
+                       check=True, capture_output=True, timeout=60)
+        run(d/name, expected)

@@ -29,7 +29,8 @@ The tests cover source changes, linking after deleting the source, editing MIR d
 
 - `Lower.antt.in` passes UTF-8 source bytes to the reference frontend through `RattleReference.Program.Crates.compile_crate` and `main_id`. An empty `core` occupies the first crate slot and the application occupies the second. Programs must be independent of the standard library.
 - The `.mir` file records the entry ID and the list of `Definition` values printed by AnTT `nf`. The `of_code` entries contain `RattleLanguage.Syntax.Function` values. This text format depends on the upstream revision. The `link` command reads MIR alone and never invokes rustc.
-- `backend.py` emits LLVM IR with `i8` stack slots and structured control flow. It supports `u8` arguments and returns, constants, locals, checked addition, subtraction and multiplication, integer comparisons, direct calls, and some branches and loops. Overflow traps at runtime. Unsupported operations such as division produce a compiler error.
+- `backend.py` emits typed LLVM stack slots and structured control flow. Functions support unsigned 8-, 16-, 32- and 64-bit integers, casts, comparisons, direct calls, and some branches and loops. Narrowing casts discard high bits. Checked addition, subtraction and multiplication trap on overflow. Division and remainder trap on zero.
+- `build` and `link` accept `-O0` (default) through `-O3`. For a full-width example, see the [Bob edge benchmark](../docs/bob-edges.md).
 - The reference frontend checks types and layouts using x86-64 layout assumptions. The backend lacks a general Darwin ABI, pointers, standard library support, and concurrency. It skips the main compiler’s borrow checker, contract proofs, and machine-code verification. The examples leave `ensures` clauses unproved and unchecked at runtime. Use only trusted local inputs.
 
 ## Bootstrap and syntax checks
