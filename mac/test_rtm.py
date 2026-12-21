@@ -70,14 +70,17 @@ define void @inspect_sort(ptr %p, i64 %n) {
     sort = ct.CDLL(str(work/'sort.dylib')).inspect_sort
     sort.argtypes = [ct.POINTER(u64),ct.c_size_t]
     sort.restype = None
-    for n in [0,1,2,3,9,511,2048,2049,8192,65537]:
-        for mask in [0,0x11,0x3ff000003ff,0xffff0000ffff,2**64-1]:
+    # Exercise a full joint period of the 3, 5, 6 and 8-key group sizes.
+    sizes = [*range(121), 511, 2048, 2049, 8192, 65537]
+    masks = [0, 0x11, 0x3ff000003ff, 0xffff0000ffff, 2**64-1]
+    for n in sizes:
+        for mask in masks:
             fixed = rng.getrandbits(64) & ~mask
             values = [fixed | (rng.getrandbits(64) & mask) for _ in range(n)]
             buf = (u64*n)(*values)
             sort(buf,n)
             assert list(buf) == sorted(values)
-    print('50 LLVM sorting cases passed')
+    print(len(sizes)*len(masks), 'LLVM sorting cases passed')
 
     bad = work/'corrupt.rtm'
     bad.write_bytes(data[:100] + bytes([data[100]^1]) + data[101:])

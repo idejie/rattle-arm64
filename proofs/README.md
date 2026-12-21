@@ -55,8 +55,36 @@ returns true exactly when `Closure.Closed` holds.
 | [A64Scan](A64Scan.lean) | Six sparse and two dense in-place histogram scans | Every completed prefix contains the exclusive sums and the remaining cells retain their original values |
 | [A64Pairs](A64Pairs.lean) | Pair loads, early rejection and decrementing loop | Adjacent distinctness and composition with sorting and reverse lookup |
 
-The decoder checks 68 operations in the original library, plus the zero result
-on the duplicate exit. Loop traces retain physical PCs. Lean checks alignment,
+## Sorting refinement
+
+The generated `Linked.sorted` theorem relates `A64.Data.machineSort` to
+`Radix.runtimeSort` for any list of 64-bit keys with `length * 8 < 2^63`
+and arbitrary destination buffers. It includes the raw-word checks for the
+mask reduction and all eight radix stages. `Linked.checked` uses this same
+sort evaluator for the closure predicate.
+
+| Module | Checked behavior |
+| --- | --- |
+| [A64Data](A64Data.lean) | Decode paired and scalar loads, bit fields, masks, histogram reads, wrapping increments and writes in program order. Check loop control encodings and back edges. |
+| [A64Groups](A64Groups.lean) | Compose unrolled groups and tails. Relate positive, negative and decrementing 64-bit counters to termination. Prove frequency counts and stable scatter with bounded cursors. |
+| [A64Neon](A64Neon.lean) | Execute four two-lane vector pairs per iteration, combine lanes horizontally and handle the scalar remainder. Prove equality with the list OR and AND reductions. |
+| [A64Sort](A64Sort.lean) | Relate each decoded digit to its radix position. Compose counts, in-place scans and scatter into two dense or six sparse passes, then substitute the result into mesh validation. |
+
+The original optimized library contributes 642 instruction words in 42 loop
+traces and 12 more in the horizontal reduction. Counts include loop branches.
+The reduction handles zero to seven trailing keys. Bulk count groups consume
+five or six keys. Bulk scatter groups consume three or five. The scalar tails
+process one key per iteration.
+
+The interpreter proposes decoded operations for the 32 count and scatter
+loops. Lean checks each proposal against its words with `decide`. A second
+proof reduces each register and buffer transition to the ordered sequence
+of scalar updates for arbitrary source keys, initial scratch registers, mask,
+histogram and destination. This includes repeated buckets and delayed stores.
+The proof of stream equivalence then removes the group boundaries. The
+existing bounds on counts and output positions justify 64-bit increments.
+
+Loop traces retain physical PCs. Lean checks alignment,
 successors, signed branch offsets, the duplicate exit and conditional back
 edges, including any intervening NOPs and direct jumps. The emitter supplies
 the other block boundaries and the order of the straight-line instructions.
@@ -87,7 +115,9 @@ swaps the two functions, moves the search blocks and inserts jumps and padding.
 It reruns both checkers and the 19 comparisons. Four independently reassembled
 mutants change a rotation, redirect a branch, insert a store or add an undefined
 instruction. The certificate tests also mutate the rotation, back edge,
-duplicate result and histogram store directly in the extracted words.
+duplicate result, histogram store, count increment, scatter value, NEON source
+lane and horizontal extract offset. The two data-flow mutants receive freshly
+decoded witnesses, so their rejection exercises the semantic equality itself.
 
 ```sh
 build/smt/bin/python bench/test_arm_cfg.py build/mir/native3.dylib
@@ -98,7 +128,7 @@ To replay the generated certificate and the standalone model, run
 ```sh
 mkdir -p build/proofs
 export LEAN_PATH="$PWD/build/proofs"
-for name in Radix Scatter Closure A64 A64Scan A64Pairs; do
+for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Groups A64Neon A64Sort; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
 lean -DwarningAsError=true build/mir/native3.dylib.lean
@@ -113,9 +143,16 @@ The decoder, instruction semantics and translation of the mesh predicate are
 handwritten. Python and otool locate the words and associate them with the
 intended control-flow regions. The evaluator initializes registers at block
 boundaries and uses relative addresses and separate functional buffers.
-The range guard, outer loops, mask selection, histogram counting and scatter
-still use algorithm definitions. Separate Z3 checks cover selected transitions
-under assumed entry states. Lean does not import those solver results.
+The sort theorem covers a structured execution of the extracted loops.
+It assumes live base pointers, disjoint arrays, a cleared histogram, correct
+loop entry and pass order. The scheduler computes the bulk quotient and
+remainder in Lean. It models source advances with list slices and expresses
+the dense threshold test directly. Register setup, reciprocal division,
+allocation and inter-block transfers still need a proof over a common
+machine state. The NEON template checks the exact supported vector and
+horizontal operations, including register roles. Different register allocation
+or unroll factors can require new rules. Separate Z3 checks cover selected
+transitions under assumed entry states. Lean does not import those results.
 
 A complete proof needs a common machine state across the remaining blocks,
 including the Darwin ABI, allocation, zeroing, valid pointer ranges, cleanup

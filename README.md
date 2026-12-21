@@ -98,7 +98,9 @@ Optional Z3 checks compare supported scalar MIR with the linked ARM64 instructio
 A [Lean proof](proofs/README.md) connects radix scatter, binary search and closure
 in an executable algorithm model. For the mesh benchmark, Lean also decodes
 linked ARM64 instructions for edge packing, reversal, duplicate detection,
-binary search and radix prefix scans. Full binary verification remains open.
+binary search and all 42 sorting loops. The generated `Linked.sorted` theorem
+proves equality with the radix model under a structured loop schedule and
+separate buffers. Full binary verification remains open.
 
 The table below describes the separate text MIR profile.
 

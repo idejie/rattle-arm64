@@ -158,9 +158,13 @@ With `--check-composition`, [the certificate generator](../bench/linked_lean.py)
 also exports selected linked words to Lean. The resulting `Linked.checked`
 theorem connects their restricted execution semantics to the closure predicate.
 See the [scope and replay instructions](../proofs/README.md#linked-instructions).
-The Z3 queries remain separate. A full binary theorem still needs the counting
-and scatter loops, mask reduction, entry and exit paths, memory lifetimes,
-library calls and a proof connecting live states across all blocks.
+The generated `Linked.sorted` theorem covers the structured execution of all
+42 sorting loops, including NEON and scalar mask reduction, bulk and tail
+histogram counts, prefix scans and stable scatter. It proves equality with
+the Lean radix model for bounded lists of unsigned 64-bit keys. The Z3 queries
+remain separate. A full binary theorem still needs the pass scheduler, entry
+and exit paths, memory lifetimes, library calls and a proof connecting live
+states across all blocks.
 
 ## Measurements
 
@@ -177,7 +181,7 @@ python3 bench/bob_native.py --theorem build/mir/kernel.theorem \
 
 All versions agreed on 6,115 meshes. The standalone test also compares 1,500
 seeded meshes per optimization level with a direct Python reading of the closure
-predicate, checks 50 sorting cases and rejects modified artifacts.
+predicate, checks 630 sorting cases and rejects modified artifacts.
 
 Apple M5 Max, median milliseconds over nine rotating rounds after warmup.
 Each mesh has 10,000 triangles in shuffled tetrahedra. Timing includes the foreign call,
@@ -218,3 +222,24 @@ below are milliseconds for 10,000 triangles across nine rounds.
 
 The sparse workload took about 16% longer than Rust. Differences between the
 two libraries with identical instructions illustrate run-to-run variation.
+
+### Sorting loop refinement
+
+The [sorting refinement run](benchmarks/sort-refinement.json) included the
+generated `Linked.sorted` and `Linked.checked` certificates. All 6,115 meshes
+agreed. The linked text again matched the previous library byte for byte.
+Values below are median milliseconds over nine rounds of 10,000 triangles.
+The timings exclude the offline certificate checks.
+
+| Vertex IDs | Native ARM64 | Previous library | Rust | Native time relative to Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Dense | 0.3051 | 0.3043 | 0.4101 | 25.6% less |
+| Dense near u32 limit | 0.3033 | 0.3060 | 0.4095 | 25.9% less |
+| Spaced by 400,003 | 0.4757 | 0.4767 | 0.4038 | 17.8% more |
+
+The independent [sort regression](../mac/test_rtm.py) calls an LLVM wrapper
+around the sort helper. Its 630 cases cover every length from 0 through 120
+and five larger sizes, each with five key masks. The small sizes exercise a
+full joint period of the 3, 5, 6 and 8-key group widths. The wrapper checks
+outputs against Python sorting. The certificate uses the original linked
+library without this wrapper.

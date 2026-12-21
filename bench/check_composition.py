@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 import bob_mesh as mesh
-from linked_lean import extract, certificate
+from linked_lean import certificate, extract, proposals, witnesses
 
 
 def cases():
@@ -49,7 +49,8 @@ def check(native, library):
 
         if 'version 4.19.0,' not in run('--version'):
             raise ValueError('Expected Lean 4.19.0')
-        for module in ('Radix', 'Scatter', 'Closure', 'A64', 'A64Scan', 'A64Pairs'):
+        for module in ('Radix', 'Scatter', 'Closure', 'A64', 'A64Scan', 'A64Pairs',
+                       'A64Data', 'A64Groups', 'A64Neon', 'A64Sort'):
             run('-DwarningAsError=true', '-o', Path(tmp)/(module+'.olean'),
                 root/'proofs'/(module+'.lean'))
         audit = Path(tmp)/'Audit.lean'
@@ -66,15 +67,19 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
         linked = Path(tmp)/'Linked.lean'
         digest = hashlib.sha256(library.read_bytes()).hexdigest()
         parts = extract(library)
-        linked.write_text(f'-- Mach-O SHA256 {digest}\n' + certificate(parts))
+        proposal = Path(tmp)/'Proposals.lean'
+        proposal.write_text(proposals(parts))
+        ops = witnesses(run(proposal))
+        linked.write_text(f'-- Mach-O SHA256 {digest}\n' + certificate(parts, ops))
         output = run(audit) + run('-DwarningAsError=true', linked)
-        names += ('Linked.checked',)
+        names += ('Linked.sorted', 'Linked.checked')
         for name in names:
             match = re.search(rf"'{re.escape(name)}' depends on axioms: \[([^\]]*)\]", output)
             if not match or set(match[1].split(', ')) - {'propext', 'Classical.choice', 'Quot.sound'}:
                 raise ValueError(f'Unexpected proof dependencies for {name}: {output}')
         print(output, end='')
-        for kind in ('rotation', 'back_edge', 'duplicate_exit', 'histogram_store'):
+        for kind in ('rotation', 'back_edge', 'duplicate_exit', 'histogram_store',
+                     'count_increment', 'scatter_value', 'neon_lane', 'horizontal_lane'):
             bad = [list(group) for group in parts]
             if kind == 'rotation':
                 bad[0][-1] ^= 1 << 10
@@ -84,16 +89,30 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
             elif kind == 'duplicate_exit':
                 pc, w = bad[-1][-1]
                 bad[-1][-1] = (pc, w ^ (1 << 5))
+            elif kind == 'horizontal_lane':
+                bad[-2][3] ^= 1 << 11
             else:
-                idx, = [i for i, (_, w) in enumerate(bad[4]) if w & 0xffe0fc00 == 0xf8206800]
-                pc, w = bad[4][idx]
-                bad[4][idx] = (pc, w ^ 1)
+                group, mask, opcode, bit = {
+                    'histogram_store': (8, 0xffe0fc00, 0xf8206800, 0),
+                    'count_increment': (6, 0xfffffc00, 0x91000400, 5),
+                    'scatter_value': (9, 0xffe0ffe0, 0xf8207a80, 1),
+                    'neon_lane': (4, 0xffe0fc00, 0x4ea01c00, 5),
+                }[kind]
+                idx = next(i for i, (_, w) in enumerate(bad[group]) if w & mask == opcode)
+                pc, w = bad[group][idx]
+                bad[group][idx] = (pc, w ^ (1 << bit))
             mutation = Path(tmp)/'Mutated.lean'
-            mutation.write_text(certificate(bad))
+            # Regenerate even the proposed witnesses for valid alternative encodings.
+            mutated_ops = ops
+            if kind in ('count_increment', 'scatter_value'):
+                proposal.write_text(proposals(bad))
+                mutated_ops = witnesses(run(proposal))
+            mutation.write_text(certificate(bad, mutated_ops))
             rejected = subprocess.run([lean, mutation], cwd=root, env=env, capture_output=True,
                                       text=True, timeout=120)
-            if not rejected.returncode or 'decide' not in rejected.stdout:
-                raise ValueError(f'expected Lean to reject {kind}: '+rejected.stdout)
+            expected = "tactic 'rfl' failed" if mutated_ops is not ops else "tactic 'decide' proved"
+            if not rejected.returncode or expected not in rejected.stdout:
+                raise ValueError(f'expected Lean to reject {kind}: '+rejected.stdout[:800])
             print('Lean rejected', kind)
         inputs = list(cases())
         lines = ''.join(' '.join(map(str, [n, *mesh.buffer(faces)]))+'\n' for n, faces in inputs)
