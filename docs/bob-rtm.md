@@ -162,9 +162,11 @@ The generated `Linked.sorted` theorem covers the structured execution of all
 42 sorting loops, including NEON and scalar mask reduction, bulk and tail
 histogram counts, prefix scans and stable scatter. It proves equality with
 the Lean radix model for bounded lists of unsigned 64-bit keys. The Z3 queries
-remain separate. A full binary theorem still needs the pass scheduler, entry
-and exit paths, memory lifetimes, library calls and a proof connecting live
-states across all blocks.
+remain separate. The [function contract](../proofs/README.md#sort-function-contract)
+adds a common word heap, scheduling arithmetic, register setup, stack
+restoration and a runtime call protocol. A full binary theorem still needs
+a simulation relating the PC and live machine state at every instruction to
+the structured evaluator. System library calls have assumed contracts.
 
 ## Measurements
 
@@ -243,3 +245,22 @@ and five larger sizes, each with five key masks. The small sizes exercise a
 full joint period of the 3, 5, 6 and 8-key group widths. The wrapper checks
 outputs against Python sorting. The certificate uses the original linked
 library without this wrapper.
+
+### Sort function contract
+
+The [function contract run](benchmarks/sort-function.json) passed 6,115 mesh
+comparisons. The linked text matched the previous library byte for byte.
+These medians are milliseconds for 10,000 triangles over nine rounds. The
+offline Lean and Z3 checks are excluded.
+
+| Vertex IDs | Native ARM64 | Previous library | Rust |
+| --- | ---: | ---: | ---: |
+| Dense | 0.3065 | 0.3069 | 0.4290 |
+| Dense near u32 limit | 0.3081 | 0.3095 | 0.4113 |
+| Spaced by 400,003 | 0.4795 | 0.4796 | 0.4096 |
+
+A separate assembly caller checked SP, x19 through x29, output and guard
+words in 630 cases. With each allocator forced to return null, both dense
+and sparse calls trapped. Zero- and one-element inputs bypassed allocation.
+These tests exercise reassembled code with a test harness. The generated
+Lean certificate uses the unmodified library.

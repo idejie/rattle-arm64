@@ -91,6 +91,43 @@ the other block boundaries and the order of the straight-line instructions.
 The digest is provenance metadata. Rebuild the certificate when changing the
 library, since replaying a saved theorem only checks its embedded words.
 
+## Sort function contract
+
+`Linked.function_result` combines the recovered code checks with a theorem
+about the structured function evaluator `executeSort`. It quantifies over
+the incoming registers, stack pointer, heap, fresh allocation addresses,
+caller-saved register results and arbitrary reference scratch buffers.
+For a normal return the theorem guarantees the following properties.
+
+* The input array at the original x0 address equals `Radix.runtimeSort`.
+* SP and x19 through x29 are restored. The modeled return PC is the incoming LR.
+* The allocation trace respects the ownership protocol and ends empty.
+* Cells outside the input, temporary buffer, histogram and stack frame are unchanged.
+
+[Schedule](A64Schedule.lean) proves the high product and shift quotients for
+widths 3, 5 and 6, the residue correction and the zero-bulk branch. The loop
+evaluator uses those bulk boundaries. The dense test models the high and low
+mask comparison, conditional compare and unsigned branch.
+
+[Heap](A64Heap.lean) uses one map of byte addresses to aligned 64-bit words.
+It writes each phase back before reading the next one. Alternating the source
+and temporary regions returns the final result to the source after two or six
+passes. The frame theorem covers addresses outside all three regions.
+
+[Function](A64Function.lean) models the five stack pair saves, 80-byte frame,
+register installation, stack reloads, short return and final tail call to free.
+The sort skips allocation for length zero or one. On longer inputs malloc
+reserves eight bytes per key. Calloc clears the histogram and bzero clears it
+between passes. The function frees the histogram first and tail-calls free on
+the temporary buffer. Separate lemmas describe the traps for null results from
+either allocator. These paths have no normal return guarantee.
+
+[Shell](A64Shell.lean) checks a normalized instruction sequence with loop and
+runtime tokens. On the current library this contains 462 entries. Lean also
+checks alignment and physical branch displacements for 50 transfers outside
+the loop traces. Python supplies the association between addresses, roles and
+stub names. The checker expects the reviewed scheduling and register patterns.
+
 ## Run the checks
 
 Use the [upstream export and toolchain instructions](../docs/bob-rtm.md) for
@@ -121,14 +158,22 @@ decoded witnesses, so their rejection exercises the semantic equality itself.
 
 ```sh
 build/smt/bin/python bench/test_arm_cfg.py build/mir/native3.dylib
+build/smt/bin/python bench/test_sort_abi.py build/mir/native3.dylib
 ```
+
+The checker also rejects a changed reciprocal, a damaged stack restore and
+a substituted tail-call token. The [ABI probe](../bench/test_sort_abi.py)
+reassembles the emitted assembly with a test caller. It checks x19 through
+x29, SP, both array guards and the output against Python sorting. In separate
+temporary libraries it makes each allocation return null and checks SIGTRAP
+on dense and sparse inputs. Short inputs must still return normally.
 
 To replay the generated certificate and the standalone model, run
 
 ```sh
 mkdir -p build/proofs
 export LEAN_PATH="$PWD/build/proofs"
-for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Groups A64Neon A64Sort; do
+for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Schedule A64Groups A64Neon A64Sort A64Heap A64Function A64Shell; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
 lean -DwarningAsError=true build/mir/native3.dylib.lean
@@ -139,22 +184,23 @@ The two outputs should be true and false, respectively.
 
 ## What remains trusted
 
-The decoder, instruction semantics and translation of the mesh predicate are
-handwritten. Python and otool locate the words and associate them with the
-intended control-flow regions. The evaluator initializes registers at block
-boundaries and uses relative addresses and separate functional buffers.
-The sort theorem covers a structured execution of the extracted loops.
-It assumes live base pointers, disjoint arrays, a cleared histogram, correct
-loop entry and pass order. The scheduler computes the bulk quotient and
-remainder in Lean. It models source advances with list slices and expresses
-the dense threshold test directly. Register setup, reciprocal division,
-allocation and inter-block transfers still need a proof over a common
-machine state. The NEON template checks the exact supported vector and
-horizontal operations, including register roles. Different register allocation
-or unroll factors can require new rules. Separate Z3 checks cover selected
-transitions under assumed entry states. Lean does not import those results.
+The decoder, machine operations and translation of the mesh predicate are
+handwritten. Python and otool recover control flow, resolve symbols and
+associate the trace fragments with their roles. The certificate checks the
+normalized shell and the semantics of the structured function separately.
+It lacks a forward simulation from a PC-stepping A64 interpreter to that
+function. In particular register transfers between blocks, flags, the
+selection of each next PC and memory accesses inside unrolled groups are
+summarized. A matching shell alone cannot establish that simulation.
 
-A complete proof needs a common machine state across the remaining blocks,
-including the Darwin ABI, allocation, zeroing, valid pointer ranges, cleanup
-and return. The upstream AnTT artifacts are checked separately. The ARM64
-manifest retains `verified: false`.
+The heap is a mathematical word map. The caller must provide valid, aligned,
+nonwrapping, disjoint storage for the active arrays and stack. Normal paths
+assume fresh non-null allocations and the stated Darwin call contracts. The
+model uses the saved LR as the continuation of the final free. Neither the
+allocator implementations nor the dynamic linker are verified. A trace of
+calls proves the abstract ownership protocol. It cannot detect faults inside
+a system library. The separate Z3 checks provide additional evidence under
+their entry-state assumptions. Lean does not import their results.
+
+The upstream AnTT artifacts are checked separately. The ARM64 manifest
+retains `verified: false`.

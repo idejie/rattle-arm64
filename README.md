@@ -100,7 +100,9 @@ in an executable algorithm model. For the mesh benchmark, Lean also decodes
 linked ARM64 instructions for edge packing, reversal, duplicate detection,
 binary search and all 42 sorting loops. The generated `Linked.sorted` theorem
 proves equality with the radix model under a structured loop schedule and
-separate buffers. Full binary verification remains open.
+separate buffers. [Linked.function_result](proofs/README.md#sort-function-contract)
+extends the model to shared memory, stack restoration and allocation contracts.
+Full binary verification remains open.
 
 The table below describes the separate text MIR profile.
 

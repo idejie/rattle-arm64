@@ -1,4 +1,4 @@
-import A64Data
+import A64Schedule
 namespace A64.Data
 open Radix
 
@@ -75,18 +75,20 @@ structure Blocks where
   size : Nat
 
 def Ready (b : Blocks) (stage : Nat) (w : Bool) :=
-  0 < b.size ∧ Correct stage b.size w b.bulk ∧ Correct stage 1 w b.tail
+  Width b.size ∧ Correct stage b.size w b.bulk ∧ Correct stage 1 w b.tail
 
 def stream (b : Blocks) (m : Word) (xs : List Nat) (s : Buffers) :=
-  let q := xs.length / b.size
-  let t := xs.drop (b.size*q)
-  batches b.tail m 1 t.length t.length 0 t (batches b.bulk m b.size (b.size*q) q 0 xs s)
+  let stop := bulkEnd b.size xs.length
+  let t := xs.drop stop
+  batches b.tail m 1 t.length t.length 0 t (batches b.bulk m b.size stop (stop / b.size) 0 xs s)
 
 theorem stream_eq (b : Blocks) (m : Word) (xs : List Nat) (s : Buffers)
     (stage : Nat) (w : Bool) (ok : Ready b stage w) (small : xs.length < M) :
     stream b m xs s = xs.foldl (update w (digit stage m)) s := by
   unfold stream
   dsimp only
+  have pos : 0 < b.size := by have := ok.1; unfold Width at this; omega
+  rw [(dispatch_eq b.size xs.length ok.1 small).1, Nat.mul_div_cancel_left _ pos]
   have lim : b.size * (xs.length / b.size) ≤ xs.length := by
     rw [Nat.mul_comm]; exact Nat.div_mul_le_self _ _
   rw [batches_eq _ _ _ _ _ _ ok.2.2 _ _ (by simp) _ _ (by simp) (by simp; omega),

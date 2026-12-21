@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 import bob_mesh as mesh
-from linked_lean import certificate, extract, proposals, witnesses
+from linked_lean import certificate, extract, proposals, witnesses, words
 
 
 def cases():
@@ -50,7 +50,8 @@ def check(native, library):
         if 'version 4.19.0,' not in run('--version'):
             raise ValueError('Expected Lean 4.19.0')
         for module in ('Radix', 'Scatter', 'Closure', 'A64', 'A64Scan', 'A64Pairs',
-                       'A64Data', 'A64Groups', 'A64Neon', 'A64Sort'):
+                       'A64Data', 'A64Schedule', 'A64Groups', 'A64Neon', 'A64Sort',
+                       'A64Heap', 'A64Function', 'A64Shell'):
             run('-DwarningAsError=true', '-o', Path(tmp)/(module+'.olean'),
                 root/'proofs'/(module+'.lean'))
         audit = Path(tmp)/'Audit.lean'
@@ -72,7 +73,7 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
         ops = witnesses(run(proposal))
         linked.write_text(f'-- Mach-O SHA256 {digest}\n' + certificate(parts, ops))
         output = run(audit) + run('-DwarningAsError=true', linked)
-        names += ('Linked.sorted', 'Linked.checked')
+        names += ('Linked.sorted', 'Linked.checked', 'Linked.function_result')
         for name in names:
             match = re.search(rf"'{re.escape(name)}' depends on axioms: \[([^\]]*)\]", output)
             if not match or set(match[1].split(', ')) - {'propext', 'Classical.choice', 'Quot.sound'}:
@@ -113,6 +114,19 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
             expected = "tactic 'rfl' failed" if mutated_ops is not ops else "tactic 'decide' proved"
             if not rejected.returncode or expected not in rejected.stdout:
                 raise ValueError(f'expected Lean to reject {kind}: '+rejected.stdout[:800])
+            print('Lean rejected', kind)
+        for kind, old, new in [('reciprocal', 0xf2955568, 0xf2955548),
+                               ('frame_restore', 0xa8c567fa, 0xa8c467fa),
+                               ('runtime_free', 2**33+4, 2**33+2)]:
+            shell = list(parts[-3])
+            shell[shell.index(old)] = new
+            mutation.write_text('import A64Shell\nopen A64.Data\nset_option maxRecDepth 4096\n'
+                                'set_option maxHeartbeats 2000000\n'
+                                f'example : {words(shell)} = expectedShell := by decide\n')
+            rejected = subprocess.run([lean, mutation], cwd=root, env=env, capture_output=True,
+                                      text=True, timeout=120)
+            if not rejected.returncode or "tactic 'decide' proved" not in rejected.stdout:
+                raise ValueError(f'expected Lean to reject {kind}: '+rejected.stdout[:600])
             print('Lean rejected', kind)
         inputs = list(cases())
         lines = ''.join(' '.join(map(str, [n, *mesh.buffer(faces)]))+'\n' for n, faces in inputs)

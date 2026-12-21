@@ -22,11 +22,13 @@ def Stage.Valid (p : Stage) (i : Nat) :=
 
 abbrev Table := Nat → Stage
 
+def clip (n : Nat) (b : Buffer) : Buffer := fun i => if i < n then b i else 0
+
 def runPass (p : Stage) (dense : Bool) (bins : Nat) (m : Word)
     (xs : List Nat) (dst : Buffer) :=
   let h := (stream p.histogram.code m xs (fun _ => 0, dst)).1
-  let scanned := scanSteps dense ((decodeLoop p.scan).getD []) bins h bins
-  let out := (stream p.scatter.code m xs (fun j => scanned.ram (j*8), dst)).2
+  let scanned := scanSteps dense ((decodeLoop p.scan).getD []) bins (clip bins h) bins
+  let out := (stream p.scatter.code m xs (clip bins (fun j => scanned.ram (j*8)), dst)).2
   List.ofFn (fun i : Fin xs.length => out i.val)
 
 theorem stream_digit (b : Blocks) (m : Word) (xs : List Nat) (s : Buffers)
@@ -55,11 +57,21 @@ theorem pass_refine (p : Stage) (i bins : Nat) (m : Word) (xs : List Nat) (dst :
       omega
     rw [count_eq _ _ _ safe]
     simp
-  let cur := fun j => (scanSteps dense (scanBody dense) bins (count d xs) bins).ram (j*8)
+  have clipped : clip bins (count d xs) = count d xs := by
+    funext j
+    unfold clip
+    split
+    · rfl
+    · rename_i hj
+      rw [Radix.count_eq, group, List.filter_eq_nil_iff.mpr]
+      · rfl
+      · intro y hy
+        simp [show d y ≠ j by have := fits y hy; omega]
+  let cur := clip bins (fun j => (scanSteps dense (scanBody dense) bins (count d xs) bins).ram (j*8))
   have mem := (scan_inv dense bins bins _ large (Nat.le_refl _) (by unfold dense; simp; exact mode)
     limit).2.2.2.2.2
   have same (x : Nat) (hx : x ∈ xs) : cur (d x) = scan (count d xs) (d x) := by
-    simp [cur, mem, fits x hx]
+    simp [cur, clip, mem, fits x hx]
   have bound : WritesInBounds d xs.length xs cur := by
     suffices aux : ∀ (ys : List Nat) (a b : Buffer),
         (∀ x ∈ ys, a (d x) = b (d x)) → WritesInBounds d xs.length ys b →
@@ -74,7 +86,7 @@ theorem pass_refine (p : Stage) (i bins : Nat) (m : Word) (xs : List Nat) (dst :
       exact ⟨h.1, ih _ _ (by intro y hy; simp [put, agree y (by simp [hy])]) h.2⟩
   unfold runPass countingPass
   dsimp only
-  rw [hist, ok.2.2, stream_digit _ _ _ _ _ _ ok.2.1.2.2 d eq size,
+  rw [hist, clipped, ok.2.2, stream_digit _ _ _ _ _ _ ok.2.1.2.2 d eq size,
       scatter_eq _ _ _ _ size bound]
   exact congrArg (fun out : Buffer => List.ofFn (fun j : Fin xs.length => out j.val))
     (scatter_congr d xs cur _ dst same)
@@ -113,8 +125,8 @@ def machineSort (bulk tail : Trace) (finish : List Nat) (table : Table) (xs : Li
   if xs.length < 2 then xs else
     let v := linkedMeasure bulk tail finish xs
     let m := v.1 ^^^ v.2
-    let top := max (m.toNat % 2^32) (m.toNat / 2^32)
-    if decide (top < 65536 ∧ top < xs.length) then runStages table 6 (top+1) m xs scratch 2
+    let top := peak m.toNat
+    if compact top xs.length then runStages table 6 (top+1) m xs scratch 2
     else runStages table 0 2048 m xs scratch 6
 
 theorem machine_eq (bulk tail : Trace) (finish : List Nat) (vec : VectorCode bulk tail finish)
@@ -129,6 +141,7 @@ theorem machine_eq (bulk tail : Trace) (finish : List Nat) (vec : VectorCode bul
   rename_i large
   rw [if_neg large] at bounds
   dsimp only
+  rw [compact_eq, peak_eq]
   by_cases h : Radix.dense xs = true
   · rw [if_pos h] at bounds
     rw [if_pos h]; unfold Radix.dense at h; rw [if_pos h]
