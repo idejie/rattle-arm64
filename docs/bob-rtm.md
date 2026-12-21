@@ -170,9 +170,15 @@ covers the two mask loops, 16 histogram counts, eight prefix scans and 16
 stable scatters. Starting at the initialized mask entry, it derives the
 schedule, follows allocation and reset calls under their contracts, and
 returns the model output in the source buffer at the final scatter exit.
-The short return and final reload and free sequence have separate proofs.
-For lengths of two or more, the full path from function entry to the caller
-still requires a successful per-input execution check.
+[The entry-to-caller proof](../proofs/README.md#from-sort-entry-to-the-caller)
+connects that trace to the physical prologue, saved frame, both frees and
+the caller. `Linked.machine_result` gives the exact modeled step count and
+the result in the original array. `Linked.sort_refinement` proves agreement
+with `executeSort` on the normal path, including the ownership protocol.
+These theorems require valid entry registers and memory, successful fresh
+allocations for nontrivial inputs, and the modeled runtime contracts. The
+physical caller that implements the mesh predicate still needs its own
+composition proof.
 
 ## Measurements
 
@@ -347,3 +353,25 @@ is the median of nine timed calls in milliseconds, excluding warmup.
 The native implementation took less time on both dense fixtures. Rust
 took less time on the sparse fixture. Small timing differences between
 the identical native builds are consistent with measurement noise.
+
+### Entry-to-caller refinement
+
+The original and relocated Mach-O images both passed the Lean audit of
+`Linked.machine_result` and `Linked.sort_refinement`. Each image passed
+22 exact-cost function replays and rejected nine boundary mutations.
+The native ABI harness passed 630 checks and exercised null results from
+both allocators. The mesh harness passed 6,115 comparisons.
+
+The [timing samples](benchmarks/sort-entry-return.json) cover the complete
+10,000-triangle predicate after the proof jobs finished. Values are median
+milliseconds over nine timed calls after warmup.
+
+| Vertex IDs | Native O3 | Previous | Rust |
+| --- | ---: | ---: | ---: |
+| Dense | 0.3111 | 0.3093 | 0.4212 |
+| Dense near u32 limit | 0.3113 | 0.3094 | 0.4218 |
+| Spaced by 400,003 | 0.4741 | 0.4755 | 0.4258 |
+
+Proof construction and checking run offline. The O3 text section matched
+the previous build byte for byte. The two dense fixtures favored native
+O3 and the sparse fixture favored Rust.

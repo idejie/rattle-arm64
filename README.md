@@ -18,7 +18,7 @@
 This independent, experimental backend connects [Rattle’s reference frontend](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference) to LLVM. You can inspect every step from source to a native macOS executable, then rebuild from the saved intermediate representation (MIR) alone.
 
 > [!IMPORTANT]
-> The Mac backend supports a small unsigned integer subset. It skips borrow checking, contract proofs, and machine-code verification. Use trusted inputs only.
+> The Mac backend supports a small unsigned integer subset. Default builds skip borrow checking, contract proofs and machine-code verification. Optional checks cover specific kernels. Use trusted inputs only.
 
 ## Quick start
 
@@ -102,14 +102,14 @@ binary search and all 42 sorting loops. The generated `Linked.sorted` theorem
 proves equality with the radix model under a structured loop schedule and
 separate buffers. [Linked.function_result](proofs/README.md#sort-function-contract)
 extends the model to shared memory, stack restoration and allocation contracts.
-The [small-step proofs](proofs/README.md#from-physical-instructions-to-basic-blocks)
-cover [all 42 physical sorting loops](proofs/README.md#composing-all-42-loops).
-For inputs of at least two keys, `Linked.loops_result` connects the initialized
-mask entry to the last scatter exit. It proves an exact step count and
-equality with the radix model in the original array, assuming successful
-allocation and valid memory spans. The short return and final tail call
-have separate proofs. Longer entry-to-return paths still require a
-per-input check.
+[The ARM64 proof](proofs/README.md#from-sort-entry-to-the-caller) now spans
+the linked `_sort` symbol through return to the caller, including
+[all 42 physical loops](proofs/README.md#composing-all-42-loops). Under the
+stated memory and runtime contracts, `Linked.sort_refinement` proves the
+output array, return PC, stack pointer, preserved registers and call history
+agree with the Lean model. This covers normal returns of this sort kernel.
+The surrounding `is_closed` machine code and compiler still have separate
+proof obligations.
 
 The table below describes the separate text MIR profile.
 

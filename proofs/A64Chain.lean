@@ -43,11 +43,13 @@ theorem handoff (img : Image) (e : Env) (r next : Route) (b : Bridge)
     (out : Scatter.Final z (digit r.store.stage m) xs [] xs
       (initialBuf z (digit r.store.stage m) xs) t) :
     ∃ u, steps (program img e) (b.cost next l.len) t = some u ∧ SafeRegs s u ∧
+      u.sp = t.sp ∧ u.calls = .bzero l.hist (l.bins*8) :: t.calls ∧
+      Outside l.hist l.bins t u ∧
       Entry next (flip z u.ram pre.same) m (values z (digit r.store.stage m) xs)
         u (l.len/next.count.n) := by
   obtain ⟨a,c,reset,join,head,dense,src,dst,pred,stage,st,noLow⟩ := cert
   rw [Route.endPC,a,c,ite_self] at pc
-  obtain ⟨w,path,loc,ok,_,_,keep,small,bins,frame⟩ := reset_run img e _ _ reset
+  obtain ⟨w,path,loc,ok,sp,calls,keep,small,bins,frame⟩ := reset_run img e _ _ reset
     l.hist l.bins t pc live l.endH ((high 21 (by decide)).trans pre.regs.hist) maxBins
     (by rw [high 25 (by decide)];exact pre.dense) pre.sparse
   have regs : SafeRegs s w := fun i lo hi => (keep i lo hi).trans (high i lo)
@@ -82,6 +84,7 @@ theorem handoff (img : Image) (e : Env) (r next : Route) (b : Bridge)
   have size := pre.data.size
   have same := pre.same
   refine ⟨u,by rw [Bridge.cost,steps_add,path];exact run,saved,
+    start.sp.trans sp,start.calls.trans calls,fun a ha => by rw [start.ram];exact frame a ha,
     ⟨perm.length_eq.trans size,fun x hx => pre.data.words x (perm.mem_iff.mp hx),
       fun x hx => fits x (perm.mem_iff.mp hx)⟩,rfl,pre.nonzero,Nat.mul_div_le _ _,register,
       ?_,?_,⟨by simp [Low,l2],by simp [Low,l3],by simp [Low,l4]⟩,
@@ -130,7 +133,7 @@ theorem pair_result (img : Image) (e : Env) (r next : Route) (b : Bridge)
         s = some t ∧ t.pc = next.endPC l.len ∧ t.trap = false ∧ SafeRegs s t ∧
       Scatter.Final (flip z u.ram pre.same) d ys [] ys (initialBuf (flip z u.ram pre.same) d ys) t := by
   obtain ⟨mid,path,pc,ok,high,out⟩ := result _ r v z m xs s k pre
-  obtain ⟨u,edge,regs,pre'⟩ := handoff img e r next b cert w z m xs s k pre maxBins fits mid pc ok high out
+  obtain ⟨u,edge,regs,_,_,_,pre'⟩ := handoff img e r next b cert w z m xs s k pre maxBins fits mid pc ok high out
   obtain ⟨t,last,exit,live,save,final⟩ := result _ _ w _ _ _ _ _ pre'
   have start := steps_add (program img e) (r.cost k l.bins l.len) (b.cost next l.len) s
   rw [path,Option.some_bind,edge] at start

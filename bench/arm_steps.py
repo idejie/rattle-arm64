@@ -464,7 +464,7 @@ theorem pipeline (e : Env) {{l : Count.Layout}} (z : Scatter.Target l)
     let r := Pass.pickRoute pass0 pass6 xs
     ∃ u, steps (program image e) (Pass.maskCost masks xs.length +
       boot.cost (Radix.dense xs) r l.len) s = some u ∧
-      Pass.Entry r z (Pass.active xs) xs u (l.len/r.count.n) := by
+      Pass.Control s u (Pass.allocations xs s) ∧ Pass.Entry r z (Pass.active xs) xs u (l.len/r.count.n) := by
   have h := masks_valid
   unfold Mask.Code.Valid Piece.Valid at h
   simp only [block_ext bare (program image e) rfl] at h
@@ -490,14 +490,14 @@ theorem loops_valid (e : Env) : loops.Valid image e := by
   have lift := Pass.transport (p := bare) (q := program image e) rfl
   refine ⟨mc,boot_valid,?_,rfl,?_,rfl⟩
   · simp only [loops,Pass.Sequence]
-    exact ⟨lift _ pass0_valid,rfl,rfl,bridge0_valid,
-      lift _ pass1_valid,rfl,rfl,bridge1_valid,
-      lift _ pass2_valid,rfl,rfl,bridge2_valid,
-      lift _ pass3_valid,rfl,rfl,bridge3_valid,
-      lift _ pass4_valid,rfl,rfl,bridge4_valid,
-      lift _ pass5_valid,rfl,rfl⟩
+    exact ⟨lift _ pass0_valid,by unfold Pass.Route.Silent;decide,rfl,rfl,bridge0_valid,
+      lift _ pass1_valid,by unfold Pass.Route.Silent;decide,rfl,rfl,bridge1_valid,
+      lift _ pass2_valid,by unfold Pass.Route.Silent;decide,rfl,rfl,bridge2_valid,
+      lift _ pass3_valid,by unfold Pass.Route.Silent;decide,rfl,rfl,bridge3_valid,
+      lift _ pass4_valid,by unfold Pass.Route.Silent;decide,rfl,rfl,bridge4_valid,
+      lift _ pass5_valid,by unfold Pass.Route.Silent;decide,rfl,rfl⟩
   · simp only [loops,Pass.Sequence]
-    exact ⟨lift _ pass6_valid,rfl,rfl,bridge6_valid,lift _ pass7_valid,rfl,rfl⟩
+    exact ⟨lift _ pass6_valid,by unfold Pass.Route.Silent;decide,rfl,rfl,bridge6_valid,lift _ pass7_valid,by unfold Pass.Route.Silent;decide,rfl,rfl⟩
 
 theorem loops_result (e : Env) {l : Count.Layout} (z : Scatter.Target l)
     (xs : List Nat) (s : S) (pre : Pass.InputState z e xs s) (init : Pass.MaskEntry masks xs s)
@@ -510,10 +510,83 @@ theorem loops_result (e : Env) {l : Count.Layout} (z : Scatter.Target l)
 """
 
 
+def function_route(info, parts):
+    """Find the prologue and both cleanup edges by their physical branches."""
+    image = Fragments(info)
+    start = image.start
+    wide = parts[4][0][0]
+    gates = [pc for pc in range(start, wide, 4)
+             if image.word(pc) & 0xff00001f == 0x54000002]
+    first, select = gates
+    entry = image.target(first)
+    vector = image.target(select)
+    jump, = [pc for pc in range(select+4, vector, 4) if image.word(pc) >> 26 == 5]
+    scalar = image.piece(select+4, jump, 'smallOps')
+    setup = image.piece(entry, select, 'setupOps')
+    seed = image.piece(vector, wide, 'wideOps')
+    # The sparse scalar exit branches over the dense stages.
+    sparse = parts[6+5*5+4][-1][0]+4
+    dense = parts[6+5*7+4][-1][0]+4
+    edge = next(pc for pc in range(sparse, dense, 4) if image.word(pc) >> 26 == 5)
+    branch = image.piece(sparse, edge, '[]')
+    call, = [pc for pc in range(dense, image.end, 4)
+             if image.word(pc) >> 26 == 37 and image.call_target(pc) == image.stubs[3]]
+    move, = [pc for pc in range(call+4, image.end, 4) if image.word(pc) == 0xaa1403e0]
+    hist = image.piece(dense, call, 'freeOps 21')
+    tmp = image.piece(call+4, move+4, 'freeOps 20')
+    return f"""
+def prologueCode : Prologue := ⟨{setup}, {scalar}, {seed}⟩
+def cleanupCode : Cleanup := ⟨{branch}, {hist}, {tmp}⟩
+def body : Body := ⟨route,prologueCode,loops,cleanupCode,tailRoute⟩
+
+theorem init_valid : prologueCode.Valid bare route masks := by
+  simp only [Prologue.Valid,Piece.Valid]
+  repeat' first | apply And.intro | decide
+
+theorem cleanup_valid : cleanupCode.Valid image tailRoute := by
+  simp only [Cleanup.Valid,Piece.Valid]
+  repeat' first | apply And.intro | decide
+
+theorem body_valid (e : Env) : body.Valid image e := by
+  have r := route_valid
+  have i := init_valid
+  unfold Route.Valid at r
+  unfold Prologue.Valid Piece.Valid at i
+  simp only [block_ext bare (program image e) rfl] at r i
+  refine ⟨rfl,r,i,loops_valid e,cleanup_valid,tail_valid,?_⟩
+  intro xs
+  simp only [body,Pass.Loops.exit,Pass.Loops.first,Pass.Loops.rest,Pass.pickRoute,loops]
+  split <;> simp only [Pass.stop,Pass.Route.endPC] <;> split <;> first | exact Or.inl rfl | exact Or.inr rfl
+
+theorem machine_result (e : Env) (s : S) (h : ABI image s e) (scratch : Nat → Radix.Buffer) :
+    let xs := input (project s)
+    ∃ t, steps (program image e) (body.cost xs) s = some t ∧
+      t.trap = false ∧ t.pc = s.get 30 ∧ t.sp = s.sp ∧
+      (∀ j, 19 ≤ j → j ≤ 29 → t.get j = s.get j) ∧
+      t.calls = (history e xs).reverse ++ s.calls ∧
+      array t.read (s.get 0) (s.get 1) = Radix.runtimeSort xs scratch :=
+  machine image e body (body_valid e) s h scratch
+
+theorem sort_refinement (e : Env) (s : S) (h : ABI image s e) (scratch : Nat → Radix.Buffer) :
+    ∃ t r, steps (program image e) (body.cost (input (project s))) s = some t ∧
+      executeSort kernel (project s) e.tmp e.hist e.volatile = .returned r ∧
+      t.trap = false ∧ t.pc = r.pc ∧ t.sp = r.cpu.sp ∧
+      (∀ j, 19 ≤ j → j ≤ 29 → t.get j = r.cpu.reg j) ∧
+      t.calls = r.calls.reverse ++ s.calls ∧
+      protocol (layout (project s) e.tmp e.hist (plan kernel (input (project s)))) .empty r.calls = true ∧
+      array t.read (s.get 0) (s.get 1) = array r.cpu.mem (s.get 0) (s.get 1) ∧
+      array t.read (s.get 0) (s.get 1) = Radix.runtimeSort (input (project s)) scratch :=
+  refinement image e body (body_valid e) kernel ⟨vector_ok,ready⟩ s h scratch
+
+#print axioms machine_result
+#print axioms sort_refinement
+"""
+
+
 def step_proofs(info, parts):
     routes = short_route(info) + mask_routes(info, parts) + scan_routes(info) + count_routes(parts) + scatter_routes(parts)
     routes += pass_routes(info, parts) + bridge_routes(info, parts) + boot_routes(info, parts)
-    routes += loop_schedule()
+    routes += loop_schedule() + function_route(info, parts)
     return declaration(info) + routes + """
 theorem short_result (s : S)
     (start : s.pc = image.start) (live : s.trap = false) (short : s.get 1 < 2)

@@ -22,7 +22,7 @@ theorem callCode (p : Program) (site : CallSite) (ops : List Op) (stub : Nat)
     (live : s.trap = false) :
     let w := ops.foldl applyOp s
     ∃ u, steps p (site.call.body.length+1) s = some u ∧ u.pc = stub ∧
-      u.get 30 = site.call.next ∧ u.trap = w.trap ∧ u.ram = w.ram ∧
+      u.get 30 = site.call.next ∧ u.trap = w.trap ∧ u.ram = w.ram ∧ u.sp = w.sp ∧ u.calls = w.calls ∧
       ∀ i, i ≠ 30 → u.get i = w.get i := by
   have path := Piece.exec v.1 start live
   generalize ops.foldl applyOp s = w at path ⊢
@@ -56,8 +56,9 @@ theorem malloc (img : Image) (e : Env) (site : CallSite) (s : S)
     (pc : s.pc = site.call.pc) (live : s.trap = false)
     (pos : 0 < s.get 22) (cap : s.get 22*8 < M) (base : 0 < e.tmp) (small : e.tmp < M) :
     ∃ t, steps (program img e) site.cost s = some t ∧ t.pc = site.check.next ∧
-      t.trap = false ∧ t.ram = s.ram ∧ SafeRegs s t ∧ t.get 0 = e.tmp := by
-  obtain ⟨u,path,loc,lr,ok,ram,regs⟩ := callCode _ _ _ _ v s pc live
+      t.trap = false ∧ t.ram = s.ram ∧ SafeRegs s t ∧ t.sp = s.sp ∧
+      t.calls = .malloc (s.get 22*8) :: s.calls ∧ t.get 0 = e.tmp := by
+  obtain ⟨u,path,loc,lr,ok,ram,sp,calls,regs⟩ := callCode _ _ _ _ v s pc live
   have keep : SafeRegs s u := by
     intro i lo hi
     rw [regs _ (by omega)]
@@ -76,7 +77,8 @@ theorem malloc (img : Image) (e : Env) (site : CallSite) (s : S)
   have out : w.get 0 = e.tmp := by simp [w,Clobbered,S.put,S.get,Bank.retrieve,Nat.mod_eq_of_lt small]
   have exit := checked _ _ _ _ v w rfl good (by omega)
   refine ⟨withPC w site.check.next,?_,rfl,good,ram,fun i lo hi =>
-    ((saved e u _ _ _).1 i lo hi).trans (keep i lo hi),out⟩
+    ((saved e u _ _ _).1 i lo hi).trans (keep i lo hi),sp,
+    congrArg (List.cons (Call.malloc (s.get 22*8))) calls,out⟩
   rw [CallSite.cost,steps_add,steps_add,path,Option.some_bind,steps,call];exact exit
 
 theorem calloc (img : Image) (e : Env) (site : CallSite) (s : S) (ops : List Op)
@@ -87,9 +89,11 @@ theorem calloc (img : Image) (e : Env) (site : CallSite) (s : S) (ops : List Op)
     (b : (ops.foldl applyOp s).get 1 = bins*8) :
     ∃ t, steps (program img e) site.cost s = some t ∧ t.pc = site.check.next ∧
       t.trap = false ∧ t.get 0 = e.hist ∧ SafeRegs (ops.foldl applyOp s) t ∧
+      t.sp = (ops.foldl applyOp s).sp ∧
+      t.calls = .calloc 1 (bins*8) :: (ops.foldl applyOp s).calls ∧
       (∀ i, 10 ≤ i → i < 18 → t.get i < M) ∧
       (∀ i, i < bins → t.ram.get (e.hist+i*8) = 0) ∧ Outside e.hist bins (ops.foldl applyOp s) t := by
-  obtain ⟨u,path,loc,lr,ok,ram,regs⟩ := callCode _ _ _ _ v s pc live
+  obtain ⟨u,path,loc,lr,ok,ram,sp,calls,regs⟩ := callCode _ _ _ _ v s pc live
   have ready := ok.trans good
   have no : instruction (program img e) img.calloc = none := by simp [instruction,program,missing]
   let w := Clobbered e u site.call.next e.hist (.calloc 1 (bins*8))
@@ -98,12 +102,13 @@ theorem calloc (img : Image) (e : Env) (site : CallSite) (s : S) (ops : List Op)
     simp [program,missing,diff,invoke,lr,regs 0 (by decide),regs 1 (by decide),a,b,
       show e.hist ≠ 0 by omega,zero,guard,show bins*8 ≤ 65536*8 by omega,
       show e.hist+bins*8 ≤ M by omega,w,Clobbered,cleared]
-  obtain ⟨inside,out,ret,tr,bank,_⟩ := clear_cells w e.hist bins cap
+  obtain ⟨inside,out,ret,tr,bank,spw,cw⟩ := clear_cells w e.hist bins cap
   have same : (cleared w e.hist bins).get = w.get := by funext i;simp [S.get,bank]
   have value : (cleared w e.hist bins).get 0 = e.hist := by
     rw [same];simp [w,Clobbered,S.put,S.get,Bank.retrieve,Nat.mod_eq_of_lt (by omega : e.hist < M)]
   have exit := checked _ _ _ _ v _ ret (tr.trans ready) (by omega : (cleared w e.hist bins).get 0 ≠ 0)
-  refine ⟨withPC (cleared w e.hist bins) site.check.next,?_,rfl,tr.trans ready,value,?_,?_,inside,
+  refine ⟨withPC (cleared w e.hist bins) site.check.next,?_,rfl,tr.trans ready,value,?_,spw.trans sp,
+    cw.trans (congrArg (List.cons (Call.calloc 1 (bins*8))) calls),?_,inside,
     fun i hi => (out i hi).trans (congrArg (fun bank : Bank => bank.get i) ram)⟩
   · rw [CallSite.cost,steps_add,steps_add,path,Option.some_bind,steps,call];exact exit
   · intro i lo hi

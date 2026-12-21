@@ -56,20 +56,23 @@ theorem fix (z : Scatter.Target l) (xs : List Nat) (s : S)
     simpa [show 10 ≠ i by omega,show 21 ≠ i by omega,show 23 ≠ i by omega,show 24 ≠ i by omega]
       using small i (by omega) (by omega)
 
+def allocations (xs : List Nat) (s : S) :=
+  Call.calloc 1 (numBins xs*8) :: .malloc (xs.length*8) :: s.calls
+
 theorem allocate (img : Image) (e : Env) (i : Init) (r : Route)
     (z : Scatter.Target l) (xs : List Nat) (s u : S) (pre : InputState z e xs s)
     (v : i.Valid (program img e) r (dense xs) img.calloc)
     (missing : fetch img img.calloc = none) (diff : img.calloc ≠ img.malloc)
     (pc : u.pc = i.alloc.call.pc) (h : Chosen s u xs e) :
     ∃ w, steps (program img e) (i.alloc.cost+i.fixup.body.length) u = some w ∧
-      w.pc = i.head.branch.pc ∧ Fixed z xs w := by
+      w.pc = i.head.branch.pc ∧ Control s w (allocations xs s) ∧ Fixed z xs w := by
   obtain ⟨a,b,live,ram,base,dst,n,m,lo,dyn⟩ := hist_args _ _ _ _ h
   have cap := l.endH
   have size := pre.bins
   have bound : numBins xs ≤ 65536 := by
     unfold numBins;split;next hh => have := dense_cap xs hh;omega
     decide
-  obtain ⟨t,path,back,ok,addr,keep,small,bins,frame⟩ :=
+  obtain ⟨t,path,back,ok,addr,keep,sp,calls,small,bins,frame⟩ :=
     calloc _ e _ u _ v.1 missing diff pc h.live _ pre.nonnull.2 (by rw [pre.heap,size];exact cap)
       bound live a b
   rw [pre.heap] at addr
@@ -88,8 +91,13 @@ theorem allocate (img : Image) (e : Env) (i : Init) (r : Route)
     ((keep 23 (by decide) (by decide)).trans m) ((keep 26 (by decide) (by decide)).trans lo)
     (by rw [keep 25 (by decide) (by decide),← size];exact dyn) small view
   have last := Piece.exec v.2.2.1 (back.trans v.2.1) ok
-  generalize (fixOps (dense xs)).foldl applyOp t = q at done last
-  refine ⟨withPC q i.fixup.endPC,?_,v.2.2.2.1,?_⟩
+  have ctrl : Control s ((fixOps (dense xs)).foldl applyOp t) (allocations xs s) := by
+    have hc := control_fold h.ctrl (histOps (dense xs)) (by cases dense xs <;> decide)
+    apply control_fold _ _ (by cases dense xs <;> decide)
+    exact ⟨sp.trans hc.sp,calls.trans (by rw [hc.callsEq];rfl),
+      fun j a b => (keep j (by omega) (by omega)).trans (hc.keep j a b)⟩
+  generalize (fixOps (dense xs)).foldl applyOp t = q at done last ctrl
+  refine ⟨withPC q i.fixup.endPC,?_,v.2.2.2.1,⟨ctrl.sp,ctrl.callsEq,ctrl.keep⟩,?_⟩
   · rw [steps_add,path];exact last
   · exact ⟨done.live,done.src,done.dst,done.hist,done.len,done.full,done.low,done.dyn,
       done.pred,done.zero,done.small,done.view⟩

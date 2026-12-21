@@ -19,7 +19,7 @@ theorem reduce_run (p : Program) (r : Mask.Code) (v : r.Valid p) (e : Env)
     (z : Scatter.Target l) (xs : List Nat) (s : S) (pre : InputState z e xs s)
     (entry : MaskEntry r xs s) :
     ∃ t, steps p (maskCost r xs.length) s = some t ∧ t.pc = r.tail.next ∧
-      InputState z e xs t ∧ Mask.acc t = measure xs := by
+      InputState z e xs t ∧ Mask.Frame s t ∧ Mask.acc t = measure xs := by
   have cap := l.bound
   have len := pre.len
   have pos := pre.pos
@@ -38,7 +38,7 @@ theorem reduce_run (p : Program) (r : Mask.Code) (v : r.Valid p) (e : Env)
   · obtain ⟨u,path,pc,ok,f,res⟩ := Mask.prepare p r v s (entry.pc.trans (if_pos short)) pre.live
       0 xs (by have := pre.size;omega) (by rw [entry.off];omega)
       (by intro h;subst xs;simp at len;omega) (by simpa using view)
-    exact ⟨u,by rw [maskCost,if_pos short];exact path,pc,next u ok f,
+    exact ⟨u,by rw [maskCost,if_pos short];exact path,pc,next u ok f,f,
       by rw [res,entry.scalar short,merge_comm,merge_empty]⟩
   obtain ⟨seed,ptr,size⟩ := entry.vector (by omega)
   let n := xs.length/8*8
@@ -50,7 +50,7 @@ theorem reduce_run (p : Program) (r : Mask.Code) (v : r.Valid p) (e : Env)
     (by rw [← List.length_append,List.take_append_drop];exact pre.size.trans len.symm)
     (entry.off.trans take.symm)
   rw [List.take_append_drop] at res
-  exact ⟨t,by rw [maskCost,if_neg short,← drop];exact path,pc,next t ok f,res⟩
+  exact ⟨t,by rw [maskCost,if_neg short,← drop];exact path,pc,next t ok f,f,res⟩
 
 /-- A single instruction trace from either initialized mask loop to the
     first count loop. The allocation stubs are the ones in the interpreter. -/
@@ -61,8 +61,11 @@ theorem pipeline (img : Image) (e : Env) (b : Boot) (mask : Mask.Code) (sparse f
     (init : MaskEntry mask xs s) :
     let r := pickRoute sparse full xs
     ∃ u, steps (program img e) (maskCost mask xs.length + b.cost (dense xs) r l.len) s = some u ∧
-      Entry r z (active xs) xs u (l.len/r.count.n) := by
-  obtain ⟨t,path,pc,state,acc⟩ := reduce_run _ _ mc e z xs s pre init
-  obtain ⟨u,last,h⟩ := connect img e b mask sparse full v sp de z xs t state pc acc
-  exact ⟨u,by rw [steps_add,path];exact last,h⟩
+      Control s u (allocations xs s) ∧ Entry r z (active xs) xs u (l.len/r.count.n) := by
+  obtain ⟨t,path,pc,state,frame,acc⟩ := reduce_run _ _ mc e z xs s pre init
+  obtain ⟨u,last,ctrl,h⟩ := connect img e b mask sparse full v sp de z xs t state pc acc
+  exact ⟨u,by rw [steps_add,path];exact last,
+    ⟨ctrl.sp.trans frame.2.1,by rw [ctrl.callsEq,allocations,frame.2.2.1];rfl,
+      fun j a b => (ctrl.keep j a b).trans
+        (frame.2.2.2 j (by omega) (by omega) (by omega) (by omega) (by omega))⟩,h⟩
 end A64.ISA.Pass

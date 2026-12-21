@@ -147,6 +147,8 @@ An unknown word in the image cannot execute as a runtime call.
 
 | Linked theorem | What Lean establishes | Required evidence |
 | --- | --- | --- |
+| [machine_result](A64Whole.lean) | Starting at the symbol, the machine returns to LR after exactly `body.cost xs` steps with restored SP and x19–x29, the expected calls and the radix output | Entry ABI, including the conditional allocator contract |
+| [sort_refinement](A64Refinement.lean) | Physical execution and `executeSort` agree on the returned array, PC, SP, x19–x29 and calls. The calls satisfy the ownership protocol | Same ABI and the linked kernel certificate |
 | [short_result](A64Return.lean) | Entry through stack spills, length test, reloads and RET preserves all general registers, SP, calls and the input array | Length below two, live entry, bounded registers, valid disjoint stack and array |
 | [mask_result](A64Mask.lean) | NEON reduction, horizontal fold and optional scalar tail compute the OR and AND masks | Initialized vector cursor and valid source |
 | [loops_result](A64Loops.lean) | The chosen two or six passes produce the radix result in the source array after an exact number of steps | Initialized mask entry, at least two keys, valid separated buffers and successful allocation contracts |
@@ -285,6 +287,55 @@ image. The last group includes both schedule choices at each of 12 lengths.
 It checks the predicted exit PC, trap flag, guard words and a merge-sort
 reference after exactly the predicted number of steps.
 
+### From sort entry to the caller
+
+The two entry-to-caller theorems quantify over all initial states satisfying
+[ABI](A64Whole.lean) and every reference scratch buffer. The proof starts
+at `image.start`. It derives successful execution directly by composing
+small steps. Neither a fuel parameter nor a successful comparison run is
+a premise. The exact cost includes padding, branches and one modeled step
+per executed runtime stub. It measures interpreter transitions, not cycles.
+
+| Stage | Physical proof |
+| --- | --- |
+| Save and branch | [Entry simulation](A64Return.lean) spills five register pairs to an 80-byte frame. Lengths zero and one reload the frame and execute RET without allocating. |
+| Initialize | [Prologue](A64Prologue.lean) copies x0 and x1 to x19 and x22. The length test selects scalar seeds or eight vector seeds, the aligned-down length, biased pointer and countdown. |
+| Protect the frame | [Restricted fetch](A64Quiet.lean) rules out SP writes and external calls in pass bodies. Every accepted trace lifts to the original instruction semantics. [Series induction](A64Series.lean) carries that result and the memory frame through every reset and buffer swap. |
+| Reach cleanup | [Loop composition](A64Loops.lean) identifies x20 as the temporary allocation and x21 as the histogram. Both dense exits and the sparse bulk exit reach the shared cleanup block directly. The sparse scalar exit takes an additional branch. |
+| Restore and return | [Cleanup](A64Cleanup.lean) frees the histogram, moves the temporary pointer to x0, reloads the saved words and tail-branches to free. [Reload](A64Reload.lean) combines the ten saved words with live x27 and x28. The final stub resumes at the incoming LR. |
+
+The machine call log is newest first. The theorem preserves any prior log
+and appends the new chronological trace in reverse order at its head. For
+two or more keys, the trace contains malloc, calloc, one dense or five sparse
+bzero calls, free of the histogram, then free of the temporary array.
+[Refinement](A64Refinement.lean) proves equality with the model trace,
+including addresses and sizes, and uses the ownership proof to show that
+no allocation remains outstanding.
+
+The entry assumptions are explicit.
+
+- Execution starts live at the recovered symbol. Register values fit in
+  64 bits. SP is 16-byte aligned and satisfies `80 ≤ SP < 2^64`.
+- x0 addresses the input, x1 is the key count and x30 supplies the return
+  address. Keys fit in 64 bits, the byte length is below 2^63, the source
+  end is strictly below 2^64 and the source misses the saved frame.
+- At length two or above, the three buffers have nonzero, aligned bases,
+  strictly nonwrapping ends and pairwise disjoint spans outside the frame.
+  The histogram size follows from the input masks. The environment supplies
+  successful allocation addresses and the modeled volatile clobbers.
+
+The result gives the state after the exact number of steps. The separate
+runner also checks that a continuation is outside the image and stubs.
+The theorem does not assert equivalence of all volatile registers, vector
+state or flags, nor does it model faults inside system libraries.
+
+[Boundary replays](A64PassReplay.lean) exercise 22 complete calls per image,
+including short returns and both schedules. They start with nonzero vector
+contents, distinct saved registers, a prior log and guards around the frame
+and buffers. Each replay checks the predicted step count against the actual
+return state. Nine additional mutations change one instruction in each
+entry or exit block and must fail the decoded block comparison.
+
 ### Execution limits and diagnostics
 
 For an image with `W` words and `n` input keys the conservative budget is
@@ -298,8 +349,9 @@ fallback step. The last unit observes the exit. The formula allows up to
 16 atomic calls. It charges each static word for straight-line execution,
 streaming and scans. [The schedule lemma](A64Budget.lean) bounds the sum
 given those visit limits. [The execution theorem](A64Meter.lean) proves
-that a trace of this cost fits the budget. Establishing those visit limits
-and termination from every legal function entry remains open.
+that a trace of this cost fits the budget. The exact single-step theorem
+above establishes normal termination independently. Relating every such
+trace to the conservative chunk budget remains a separate obligation.
 
 For count loops, [budget_result](A64CountBudget.lean) proves both the
 bound and successful execution from the loop invariant without requiring
@@ -370,9 +422,10 @@ for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Schedule A64Gr
     A64Meter A64CountBudget A64ScatterMem A64ScatterStep A64ScatterGroup \
     A64ScatterLoop A64ScatterPass A64Scatter A64ScatterReplay \
     A64MaskBlock A64MaskLoop A64MaskPass A64Mask A64Handoff A64Transfer \
-    A64Dispatch A64Route A64Enter A64Batch A64Store A64Bypass A64Pass \
+    A64Dispatch A64Route A64Enter A64Batch A64Store A64Bypass A64Pass A64Quiet \
     A64Reset A64Head A64Launch A64Chain A64First A64Select A64Alloc \
-    A64Boot A64Start A64Connect A64Pipeline A64Series A64Loops A64PassReplay; do
+    A64Boot A64Start A64Connect A64Pipeline A64Series A64Loops \
+    A64Prologue A64Reload A64Cleanup A64Whole A64Refinement A64PassReplay; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
 lean -s65536 -DwarningAsError=true build/mir/native3.dylib.lean
@@ -385,12 +438,11 @@ The two outputs should be true and false, respectively.
 
 The decoder, machine operations and translation of the mesh predicate are
 handwritten. Python and otool recover control flow, resolve symbols and
-associate the trace fragments with their roles. For lengths of two or more,
-a universal entry-to-return theorem still needs to establish the initialized
-mask state from the prologue, preserve the saved frame through the composed
-schedule and connect the last scatter to cleanup and the caller.
-The two conditional theorems do not establish that their execution checks
-succeed for every valid input.
+associate the trace fragments with their roles. Lean checks the supplied
+instruction image and proves normal entry-to-caller refinement of `_sort`.
+The proof does not certify Mach-O extraction, an arbitrary instruction
+selection, the entire mesh caller or the MIR compiler. The older conditional
+theorems remain useful for testing the executable runner.
 
 The interpreter uses immutable code and a word map indexed by byte address.
 Missing data cells read as zero. The model omits page faults, overlapping

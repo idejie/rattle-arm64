@@ -18,7 +18,7 @@ theorem start (img : Image) (e : Env) (i : Init) (r : Route) (cert : r.Valid (pr
     (v : i.Valid (program img e) r (dense xs) img.calloc)
     (pc : u.pc = i.head.branch.pc) (fix : Fixed z xs u) :
     ∃ t, steps (program img e) (i.head.cost r l.len) u = some t ∧
-      Entry r z (active xs) xs t (l.len/r.count.n) := by
+      Control u t u.calls ∧ Entry r z (active xs) xs t (l.len/r.count.n) := by
   obtain ⟨_,_,_,_,head,width,stage,store,mode,masks⟩ := v
   let a := if dense xs then 24 else 23
   have cap := l.bound
@@ -27,7 +27,7 @@ theorem start (img : Image) (e : Env) (i : Init) (r : Route) (cert : r.Valid (pr
   have src : srcReg r.count.stage = 19 := by rw [stage];split <;> decide
   have dst : Scatter.dest r.store.stage = 20 := by rw [store,stage];split <;> decide
   have pred : lenReg r.store.stage = a := by rw [store,stage];unfold a;split <;> rfl
-  obtain ⟨t,path,boot⟩ := launch_prepared _ _ cert _ _ head u pc fix.live _ prep fix.len
+  obtain ⟨t,path,boot⟩ := launch_prepared _ _ cert _ _ head u pc fix.live _ (by simp [firstOps,six,applyOp,S.put,S.ptr]) prep fix.len
     (by omega) pre.pos (by rw [src,fix.src];omega) fix.small
   have addr := (boot.keep 19 (by decide)).trans fix.src
   have base := (boot.keep 21 (by decide)).trans fix.hist
@@ -42,7 +42,7 @@ theorem start (img : Image) (e : Env) (i : Init) (r : Route) (cert : r.Valid (pr
     · have eq := (boot.keep 26 (by decide)).trans (fix.low h)
       simp [Low,eq]
   have regs : Registers r.count l (active xs) t := ⟨by rw [src];exact addr,base,full,low.1⟩
-  refine ⟨t,path,⟨pre.len,pre.words,fun x hx => by rw [stage,← pre.bins];exact first_fit xs x (pre.words x hx)⟩,
+  refine ⟨t,path,⟨boot.sp,boot.calls,fun j a _ => boot.keep j (by omega)⟩,⟨pre.len,pre.words,fun x hx => by rw [stage,← pre.bins];exact first_fit xs x (pre.words x hx)⟩,
     pre.dst,pre.pos,Nat.mul_div_le _ _,regs,?_,?_,low.2,(boot.keep 22 (by decide)).trans fix.len,
     ?_,by rw [dst,boot.keep 20 (by decide)];exact fix.dst,?_,?_,?_,by rw [boot.ram];exact fix.view⟩
   · intro zero
@@ -69,7 +69,7 @@ theorem connect (img : Image) (e : Env) (b : Boot) (mask : Mask.Code) (sparse fu
     (meas : Mask.acc s = measure xs) :
     let r := pickRoute sparse full xs
     ∃ t, steps (program img e) (b.cost (dense xs) r l.len) s = some t ∧
-      Entry r z (active xs) xs t (l.len/r.count.n) := by
+      Control s t (allocations xs s) ∧ Entry r z (active xs) xs t (l.len/r.count.n) := by
   have n := pre.len
   have pos := pre.pos
   have cap := l.bound
@@ -87,9 +87,10 @@ theorem connect (img : Image) (e : Env) (b : Boot) (mask : Mask.Code) (sparse fu
     · simpa only [Bool.false_eq_true,if_false] using a
     · exact c
   have cert : r.Valid (program img e) := by unfold r pickRoute;split <;> assumption
-  obtain ⟨w,alloc,back,ready⟩ := allocate _ _ _ _ z xs s _ pre init missing diff loc chosen
-  obtain ⟨t,last,entry⟩ := start _ _ _ _ cert z xs s w pre init back ready
-  refine ⟨t,?_,entry⟩
+  obtain ⟨w,alloc,back,ctrl,ready⟩ := allocate _ _ _ _ z xs s _ pre init missing diff loc chosen
+  obtain ⟨t,last,aux,entry⟩ := start _ _ _ _ cert z xs s w pre init back ready
+  refine ⟨t,?_,⟨aux.sp.trans ctrl.sp,aux.callsEq.trans ctrl.callsEq,fun j a b =>
+    (aux.keep j a b).trans (ctrl.keep j a b)⟩,entry⟩
   dsimp only [Boot.cost]
   rw [steps_add, Nat.add_assoc _ (b.pick (dense xs)).alloc.cost,steps_add,path,Option.some_bind,alloc]
   exact last

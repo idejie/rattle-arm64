@@ -42,6 +42,36 @@ def Boot.cost (b : Boot) (mode : Bool) (r : Route) (len : Nat) :=
   let i := b.pick mode
   b.tmp.cost+(b.choose.body.length+1)+i.alloc.cost+i.fixup.body.length+i.head.cost r len
 
+/-- x27 and x28 stay live across the body. The other saved registers
+    are restored from the stack. Calls are recorded newest first. -/
+structure Control (s t : S) (calls : List Call) : Prop where
+  sp : t.sp = s.sp
+  callsEq : t.calls = calls
+  keep : ∀ j, 27 ≤ j → j ≤ 28 → t.get j = s.get j
+
+def scratchOp : Op → Bool
+  | .logic d .. | .field d .. | .select d .. | .literal d .. | .left d .. | .addImm d .. => d < 27
+  | .sub d _ _ _ f => d < 27 || (d == 31 && f)
+  | .ccmp .. => true
+  | _ => false
+
+theorem control_fold {s t : S} {cs : List Call} (h : Control s t cs)
+    (ops : List Op) (safe : ops.all scratchOp = true) :
+    Control s (ops.foldl applyOp t) cs := by
+  induction ops generalizing t with
+  | nil => exact h
+  | cons op rest ih =>
+    simp only [List.all_cons,Bool.and_eq_true] at safe
+    apply ih _ safe.2
+    have ok := safe.1
+    obtain ⟨a,b,c⟩ := h
+    cases op <;> simp [scratchOp] at ok
+    all_goals try (have aux : _ ∨ _ := ok;rcases aux with h|⟨rfl,rfl⟩)
+    all_goals constructor
+    all_goals try (intro j lo hi;rw [← c j lo hi])
+    all_goals simp (disch := omega) [applyOp,S.get,S.ptr,S.put,Bank.retrieve,a,b,if_neg]
+    all_goals split <;> simp (disch := omega) [Bank.retrieve,a,b,if_neg]
+
 structure Chosen (s u : S) (xs : List Nat) (e : Env) : Prop where
   live : u.trap = false
   ram : u.ram = s.ram
@@ -51,6 +81,7 @@ structure Chosen (s u : S) (xs : List Nat) (e : Env) : Prop where
   mask : u.get 23 = (unionMask xs).toNat
   low : u.get 26 = (unionMask xs).toNat%2^32
   peak : u.get 8 = top xs
+  ctrl : Control s u (.malloc (xs.length*8) :: s.calls)
 
 theorem choose_run (img : Image) (e : Env) (b : Boot) (mask : Mask.Code) (sparse full : Route)
     (v : b.Valid img mask sparse full) (xs : List Nat) (s : S) (pc : s.pc = mask.tail.next)
@@ -62,20 +93,23 @@ theorem choose_run (img : Image) (e : Env) (b : Boot) (mask : Mask.Code) (sparse
   unfold CallSite.Valid Piece.Valid at alloc
   unfold Piece.Valid at code
   simp only [block_ext (program img ⟨0,0,fun _ => 0⟩) (program img e) rfl] at alloc code
-  obtain ⟨u,path,back,ok,ram,keep,ptr⟩ := malloc img e _ s alloc missing (pc.trans start)
+  obtain ⟨u,path,back,ok,ram,keep,sp,calls,ptr⟩ := malloc img e _ s alloc missing (pc.trans start)
     live (by omega) (by omega) tmp bound
   have acc : Mask.acc u = measure xs := by
     unfold Mask.acc at *
     rw [keep 21 (by decide) (by decide),keep 23 (by decide) (by decide)];exact meas
   have next := Piece.exec code (back.trans loc) ok
   have h := selection u _ acc (by omega) ((keep 22 (by decide) (by decide)).trans len)
-  generalize (maskOps++chooseOps).foldl applyOp u = t at next h
+  have ctrl : Control s ((maskOps++chooseOps).foldl applyOp u) (.malloc (xs.length*8) :: s.calls) := by
+    rw [len] at calls
+    exact control_fold ⟨sp,calls,fun j a b => keep j (by omega) (by omega)⟩ _ (by decide)
+  generalize (maskOps++chooseOps).foldl applyOp u = t at next h ctrl
   obtain ⟨flag,peak,low,n,base,dst,m,alive,mem⟩ := h
   refine ⟨_,by rw [steps_add,path,Option.some_bind];exact next,?_⟩
   have out : Chosen s t xs e := ⟨alive.trans ok,mem.trans ram,
-    base.trans (keep 19 (by decide) (by decide)),dst.trans ptr,n,m,low,peak⟩
+    base.trans (keep 19 (by decide) (by decide)),dst.trans ptr,n,m,low,peak,ctrl⟩
   cases mode : dense xs <;> simp [Boot.pick,applyOp,withPC,flag,mode,← exit,Piece.next]
-  all_goals exact ⟨out.live,out.ram,out.base,out.dest,out.len,out.mask,out.low,out.peak⟩
+  all_goals exact ⟨out.live,out.ram,out.base,out.dest,out.len,out.mask,out.low,out.peak,⟨ctrl.sp,ctrl.callsEq,ctrl.keep⟩⟩
 
 theorem dense_cap (xs : List Nat) (h : dense xs = true) :
     top xs < 65536 ∧ top xs < xs.length := by
@@ -87,7 +121,7 @@ theorem hist_args (s u : S) (xs : List Nat) (e : Env) (h : Chosen s u xs e) :
     t.get 19 = s.get 19 ∧ t.get 20 = e.tmp ∧ t.get 22 = xs.length ∧
     t.get 23 = (unionMask xs).toNat ∧ t.get 26 = (unionMask xs).toNat%2^32 ∧
     (dense xs = true → t.get 25+8 = numBins xs*8) := by
-  obtain ⟨live,ram,src,dst,len,m,low,peak⟩ := h
+  obtain ⟨live,ram,src,dst,len,m,low,peak,ctrl⟩ := h
   simp [S.get] at src dst len m low peak
   cases mode : dense xs
   · simp [histOps,numBins,mode,applyOp,S.get,S.put,Bank.retrieve,M,live,ram,src,dst,len,m,low]

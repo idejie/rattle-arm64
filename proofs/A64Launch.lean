@@ -7,6 +7,8 @@ def Head.cost (d : Head) (r : Route) (len : Nat) :=
     if len < r.count.n then d.skip.body.length+1+r.split.addr.body.length else d.setup.body.length
 
 structure Launch (r : Route) (s t : S) (len : Nat) : Prop where
+  sp : t.sp = s.sp
+  calls : t.calls = s.calls
   ram : t.ram = s.ram
   keep : High s t
   live : t.trap = false
@@ -18,6 +20,7 @@ structure Launch (r : Route) (s t : S) (len : Nat) : Prop where
 
 theorem launch_prepared (p : Program) (r : Route) (valid : r.Valid p) (d : Head) (ops : List Op) (v : d.Body p r ops)
     (s : S) (pc : s.pc = d.branch.pc) (live : s.trap = false) (len : Nat)
+    (steady : (ops.foldl applyOp s).sp = s.sp ∧ (ops.foldl applyOp s).calls = s.calls)
     (head : Prepared r.count.n len s (ops.foldl applyOp s)) (n : s.get 22 = len)
     (cap : len < M) (pos : 0 < len) (src : s.get (srcReg r.count.stage) < M)
     (scratchOk : ∀ i, 11 ≤ i → i ≤ 17 → s.get i < M) :
@@ -25,7 +28,7 @@ theorem launch_prepared (p : Program) (r : Route) (valid : r.Valid p) (d : Head)
   obtain ⟨size,code,enter,setup,stop,cmp,join⟩ := v
   have width : r.count.n = 5 ∨ r.count.n = 6 := by omega
   have first := Piece.exec code pc live
-  generalize ops.foldl applyOp s = a at first head
+  generalize ops.foldl applyOp s = a at first head steady
   obtain ⟨off,mark,zero,flag,alive,mem,keep⟩ := head
   have same := keep (srcReg _) (by unfold srcReg;omega : 11 ≤ srcReg r.count.stage)
   by_cases short : len < r.count.n
@@ -46,7 +49,7 @@ theorem launch_prepared (p : Program) (r : Route) (valid : r.Valid p) (d : Head)
     have path : steps p r.split.addr.body.length c = some t := Piece.exec addr join good
     have saved (i : Nat) (hi : i ≠ 9) : t.get i = a.get i := by
       simp [t,address,withPC,applyOp,S.get,S.put,Bank.retrieve,Ne.symm hi,c,b]
-    refine ⟨t,?_,mem,fun i hi => (saved i (by omega)).trans (keep i (by omega)),good,
+    refine ⟨t,?_,steady.1,steady.2,mem,fun i hi => (saved i (by omega)).trans (keep i (by omega)),good,
       fun _ => ⟨last,(saved 8 (by decide)).trans off,?_,?_⟩,
       fun he => False.elim (he (Nat.div_eq_of_lt short))⟩
     · rw [Head.cost,if_pos short,steps_add,first,Option.some_bind,steps_add,next];exact path
@@ -76,7 +79,7 @@ theorem launch_prepared (p : Program) (r : Route) (valid : r.Valid p) (d : Head)
     have saved (i : Nat) (hi : 13 ≤ i) : t.get i = s.get i :=
       (f.2 i hi).trans (keep i (by omega))
     exact ⟨t,by rw [Head.cost,if_neg short,steps_add,first];exact path,
-      f.1.trans mem,fun i hi => saved i (by omega),tr.trans good,
+      steady.1,steady.2,f.1.trans mem,fun i hi => saved i (by omega),tr.trans good,
       fun he => False.elim (by rcases width with e|e <;> rw [e] at he short <;> omega),
       fun _ => ⟨stop,ready,fun i hi hj => by rw [saved i hi];exact scratchOk i (by omega) hj⟩⟩
 theorem launch (p : Program) (r : Route) (valid : r.Valid p) (d : Head) (v : d.Valid p r)
@@ -85,5 +88,6 @@ theorem launch (p : Program) (r : Route) (valid : r.Valid p) (d : Head) (v : d.V
     (cap : len < M) (pos : 0 < len) (src : s.get (srcReg r.count.stage) < M)
     (scratchOk : ∀ i, 11 ≤ i → i ≤ 17 → s.get i < M) :
     ∃ t, steps p (d.cost r len) s = some t ∧ Launch r s t len := by
-  exact launch_prepared p r valid d _ v s pc live len (prep _ s _ h pos cap v.1) n cap pos src scratchOk
+  refine launch_prepared p r valid d _ v s pc live len ?_ (prep _ s _ h pos cap v.1) n cap pos src scratchOk
+  unfold countOps;split <;> simp [six,dispatch,applyOp,S.put,S.ptr]
 end A64.ISA.Pass

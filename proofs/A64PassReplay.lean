@@ -1,4 +1,4 @@
-import A64Loops
+import A64Refinement
 
 namespace A64.ISA
 
@@ -111,4 +111,59 @@ def Pass.Loops.replay (img : Image) (g : Pass.Loops) : IO Unit := do
           Data.array t.read base n == xs.mergeSort && guards.all (fun a => t.read a == 12345) do
         throw <| IO.userError s!"schedule mismatch at length {n}, compact={compact}"
   IO.println "24 full loop schedules passed"
+
+/-- Reject a changed operand in every non-loop boundary block. A block
+    consisting only of padding and a branch mutates the branch offset. -/
+def Body.boundaries (img : Image) (b : Body) : IO Unit := do
+  let sites : List (Nat × List Op) := [
+    (b.route.entry,b.route.first ++ [.test b.route.target 2]),
+    (b.route.resume,b.route.last ++ [.ret 30]),
+    (b.init.select.pc,b.init.select.body ++ [.test b.init.wide.pc 2]),
+    (b.init.small.pc,b.init.small.body ++ [.branch b.loops.mask.setup.pc false]),
+    (b.init.wide.pc,b.init.wide.body),
+    (b.release.jump.pc,b.release.jump.body ++ [.branch b.release.hist.pc false]),
+    (b.release.hist.pc,b.release.hist.body ++ [.branch img.free true]),
+    (b.release.tmp.pc,b.release.tmp.body),
+    (b.tail.pc,b.tail.body ++ [.branch img.free false])]
+  for (pc,expected) in sites do
+    let p := program img ⟨0,0,fun _ => 0⟩
+    unless block p expected.length pc == some expected do
+      throw <| IO.userError s!"invalid boundary witness at {pc}"
+    let some i := (List.range expected.length).find? (fun j => expected[j]? != some .nop)
+      | throw <| IO.userError s!"empty boundary at {pc}"
+    let index := (pc-img.start)/4+i
+    let bad := {img with words := img.words.setIfInBounds index (img.words[index]! ^^^ 1)}
+    if block (program bad ⟨0,0,fun _ => 0⟩) expected.length pc == some expected then
+      throw <| IO.userError s!"accepted changed boundary word at {pc+4*i}"
+  IO.println s!"rejected {sites.length} boundary mutations"
+
+/-- Start at the actual function symbol with dirty vectors, a previous
+    call log and nonzero frame guards. Spend exactly the proven cost. -/
+def Body.replay (img : Image) (b : Body) : IO Unit := do
+  Body.boundaries img b
+  let e : Env := ⟨0x210000,0x310000,fun j => M-1-j⟩
+  let p := program img e
+  let base := 0x110000
+  let mut checked := 0
+  for n in [0,1,2,5,6,7,8,9,15,16,30,31] do
+    for compact in [true,false] do
+      if n < 2 && !compact then continue
+      let xs := (List.range n).map fun i =>
+        if compact then 2^63 + ((n-i)%2)*(2^32+1) else (n-i)*0x1939ac56b47d85 % M
+      let mut s : S := {pc := img.start,sp := 0x810000,calls := [.free 0x910000]}
+      for i in [:31] do s := (s.put i (M-42-i)).vput i (i+1,i+2)
+      s := ((s.put 0 base).put 1 n).put 30 0x990000
+      for (x,i) in xs.zipIdx do s := s.write (base+8*i) x
+      let guards := [s.sp-88,s.sp,base-8,base+8*n,e.tmp-8,e.tmp+8*n,
+                     e.hist-8,e.hist+8*Pass.numBins xs]
+      for a in guards do s := s.write a 113
+      let t ← replaySteps p s (b.cost xs)
+      unless !t.trap && t.pc == s.get 30 && t.sp == s.sp &&
+          (List.range' 19 11).all (fun i => t.get i == s.get i) &&
+          t.calls == (history e xs).reverse ++ s.calls &&
+          (n < 2 || Radix.dense xs == compact) &&
+          Data.array t.read base n == xs.mergeSort && guards.all (fun a => t.read a == 113) do
+        throw <| IO.userError s!"function mismatch at length {n}, compact={compact}"
+      checked := checked+1
+  IO.println s!"{checked} entry-to-caller paths passed"
 end A64.ISA

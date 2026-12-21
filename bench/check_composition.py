@@ -60,10 +60,11 @@ def check(native, library):
                        'A64ScatterPass', 'A64Scatter', 'A64ScatterReplay',
                        'A64MaskBlock', 'A64MaskLoop', 'A64MaskPass', 'A64Mask',
                        'A64Handoff', 'A64Transfer', 'A64Dispatch', 'A64Route', 'A64Enter',
-                       'A64Batch', 'A64Store', 'A64Bypass', 'A64Pass', 'A64Reset',
+                       'A64Batch', 'A64Store', 'A64Bypass', 'A64Pass', 'A64Quiet', 'A64Reset',
                        'A64Head', 'A64Launch', 'A64Chain', 'A64First', 'A64Select',
                        'A64Alloc', 'A64Boot', 'A64Start', 'A64Connect', 'A64Pipeline',
-                       'A64Series', 'A64Loops', 'A64PassReplay'):
+                       'A64Series', 'A64Loops', 'A64Prologue', 'A64Reload', 'A64Cleanup',
+                       'A64Whole', 'A64Refinement', 'A64PassReplay'):
             run('-DwarningAsError=true', '-o', Path(tmp)/(module+'.olean'),
                 root/'proofs'/(module+'.lean'))
         audit = Path(tmp)/'Audit.lean'
@@ -89,6 +90,7 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
         output = run(audit) + run('-s65536', f'--root={tmp}', '-DwarningAsError=true', '-o',
                                   Path(tmp)/'Linked.olean', linked, timeout=600)
         names += ('Linked.sorted', 'Linked.checked', 'Linked.function_result',
+                  'Linked.machine_result', 'Linked.sort_refinement',
                   'Linked.loops_result', 'Linked.pipeline', 'Linked.pair_result',
                   'Linked.pass_result', 'Linked.passes_valid', 'Linked.mask_result',
                   'Linked.count_result', 'Linked.scatter_result', 'Linked.execution_bound',
@@ -105,10 +107,13 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
                           '#eval A64.ISA.Mask.replay Linked.bare Linked.masks\n'
                           '#eval A64.ISA.Pass.replay Linked.image Linked.passes Linked.bridges\n'
                           '#eval A64.ISA.Pass.Loops.replay Linked.image Linked.loops\n'
+                          '#eval A64.ISA.Body.replay Linked.image Linked.body\n'
                           '#eval A64.ISA.Scatter.replayAll Linked.image Linked.scatters\n'
                           + arm_steps.regression(image))
         actual = run('-s65536', sample)
         if '31 mask paths passed' not in actual or '96 composed pass paths passed' not in actual or \
+                '9 boundary mutations' not in actual or \
+                '22 entry-to-caller paths passed' not in actual or \
                 '24 full loop schedules passed' not in actual or \
                 '72 inter-pass paths passed' not in actual or \
                 '32 stable scatter replays passed' not in actual or \
