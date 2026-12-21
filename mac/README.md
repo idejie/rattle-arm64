@@ -1,6 +1,6 @@
 # Compiling small Rattle programs on Apple Silicon
 
-This experimental backend supports a scalar subset of Rattle. Install the Xcode command line tools, Python 3.10 or later, and Git on an ARM64 Mac. Run `./mac/setup.sh` from the repository root to prepare the toolchain at upstream revision `3237c149`.
+This experimental backend supports a small subset of Rattle. Install the Xcode command line tools, Python 3.10 or later, and Git on an ARM64 Mac. Run `./mac/setup.sh` from the repository root to prepare the toolchain at upstream revision `3237c149`.
 
 ## Build and run
 
@@ -25,12 +25,29 @@ python3 mac/test_native.py
 
 The tests cover source changes, linking after deleting the source, editing MIR directly, boundary values, overflow, and invalid inputs. Overflow should trigger `SIGTRAP`. Check the compiler exit status before running the binary. A failed build leaves any earlier executable at the same path intact.
 
+## Official binary MIR
+
+The [binary MIR guide](../docs/official-mir.md) covers source export, proof checks and ABI limits.
+Run `./mac/rattle link mac/fixtures/generic/metrics.rtm --entry tally -O3 -o build/tally.dylib`.
+For the [mesh benchmark](../docs/bob-rtm.md), select `--entry is_closed` from
+`mac/fixtures/bob/kernel.rtm`. Use `library SOURCE --official-mir FILE` to check the
+source and MIR hashes against the export receipt.
+
+## Other slice library entries
+
+The older slice profile remains available for other entries.
+For a small example, run `./mac/rattle slice-library mac/examples/slices.rt --entry pick -O3 -o build/pick.dylib`.
+This profile uses a restricted typed translation to C++ and LLVM. The reference MIR path is described below.
+
 ## Supported features and limits
 
 - `Lower.antt.in` passes UTF-8 source bytes to the reference frontend through `RattleReference.Program.Crates.compile_crate` and `main_id`. An empty `core` occupies the first crate slot and the application occupies the second. Programs must be independent of the standard library.
 - The `.mir` file records the entry ID and the list of `Definition` values printed by AnTT `nf`. The `of_code` entries contain `RattleLanguage.Syntax.Function` values. This text format depends on the upstream revision. The `link` command reads MIR alone and never invokes rustc.
-- `backend.py` emits LLVM IR with `i8` stack slots and structured control flow. It supports `u8` arguments and returns, constants, locals, checked addition, subtraction and multiplication, integer comparisons, direct calls, and some branches and loops. Overflow traps at runtime. Unsupported operations such as division produce a compiler error.
-- The reference frontend checks types and layouts using x86-64 layout assumptions. The backend lacks a general Darwin ABI, pointers, standard library support, and concurrency. It skips the main compiler’s borrow checker, contract proofs, and machine-code verification. The examples leave `ensures` clauses unproved and unchecked at runtime. Use only trusted local inputs.
+- `backend.py` emits typed LLVM stack slots and structured control flow. Functions support unsigned 8-, 16-, 32- and 64-bit integers, casts, comparisons, direct calls, and some branches and loops. Narrowing casts discard high bits. Checked addition, subtraction and multiplication trap on overflow. Division and remainder trap on zero.
+- `build` and `link` accept `-O0` (default) through `-O3`. For a full-width example, see the [Bob edge benchmark](../docs/bob-edges.md).
+- The backend also handles 64-bit `usize`, boolean arguments and results, early returns, non-generic single-variant structs with default representation, and tuples. LLVM records are internal values. No external struct layout is promised. Function pointers support unsigned scalar calls. Reference text MIR erases callback signatures, so indirect calls depend on trusted frontend output and matching host signatures.
+- The [Bob mesh checker](../docs/bob-mesh.md) uses these features with bounds-checked native buffer callbacks.
+- The reference frontend checks types and layouts using x86-64 layout assumptions. The backend lacks a general Darwin ABI, data pointers, standard library support, and concurrency. It skips the main compiler’s borrow checker, contract proofs, and machine-code verification. The examples leave `ensures` clauses unproved and unchecked at runtime. Use only trusted local inputs.
 
 ## Bootstrap and syntax checks
 

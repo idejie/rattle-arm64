@@ -13,7 +13,7 @@ up = root / 'upstream'
 dest = root / 'build/dist'
 dest.mkdir(exist_ok=True, parents=True)
 target = root / 'build/dist-target'
-name = 'rattle-arm64-v0.1.0-alpha.1-macos-arm64'
+name = 'rattle-arm64-v0.2.0-alpha.1-macos-arm64'
 pin = '3237c1496bb7566637d2bacf51c67d8c984d4e56'
 assert sp.check_output(['git', 'rev-parse', 'HEAD'], cwd=up, text=True).strip() == pin
 assert not sp.check_output(['git', 'status', '--porcelain'], cwd=up)
@@ -40,8 +40,14 @@ with tempfile.TemporaryDirectory() as work:
     out = Path(work) / name
     for file in ['demo', 'rattle', 'README.md']:
         copy(root/'release'/file, out/file)
-    for file in ['rattle', 'Lower.antt.in', 'backend.py', 'test_native.py']:
+    for file in ['rattle', 'Lower.antt.in', 'backend.py', 'test_native.py',
+                 'parse.py', 'slice_core.hpp', 'slices.py', 'test_slices.py',
+                 'official.py', 'rtm.py', 'rtm_llvm.py', 'rtm_runtime.ll', 'test_rtm.py',
+                 'test_generic.py', 'test_proof_export.py', 'verify_scalar.py']:
         copy(root/'mac'/file, out/'mac'/file)
+    for p in (root/'mac/fixtures').glob('*/*'):
+        if p.is_file() and (p.name == 'LICENSE' or p.name.endswith(('.rt', '.rtm', '.rtm.json'))):
+            copy(p, out/p.relative_to(root))
     for p in (root/'mac/examples').glob('*.rt'):
         copy(p, out/'mac/examples'/p.name)
     for p in ['LICENSE', 'NOTICE', 'antt/LICENSE', 'antt/NOTICE.md', 'rattle/LICENSE', 'rattle/NOTICE',

@@ -16,7 +16,7 @@ source = Path(sys.argv[1]).read_bytes()
 project = json.loads((grammar / 'antt-project.json').read_text())
 project['name'] = 'MacParse'
 project['mounts'] = {k: str((grammar / v).resolve()) for k,v in project['mounts'].items()}
-with tempfile.TemporaryDirectory(dir=tools) as tmp:
+with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp)
     (d/'src').mkdir()
     (d/'antt-project.json').write_text(json.dumps(project))

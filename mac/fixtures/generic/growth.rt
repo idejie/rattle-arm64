@@ -1,0 +1,23 @@
+pub fn count(xs: &[u64]) -> usize {
+    let mut buf = Vec::new();
+    buf.push(1 as u64);
+    for x in xs {
+        buf.push(*x);
+        buf.push(*x);
+    }
+    buf.len()
+}
+
+fn duplicate(xs: &[u64]) -> Vec<u64> {
+    let mut out = Vec::new();
+    for value in xs {
+        out.push(*value);
+        out.push(*value);
+    }
+    out
+}
+
+pub fn last(xs: &[u64]) -> u64 {
+    let values = duplicate(xs);
+    if values.len() == 0 { 0 } else { values[values.len() - 1] }
+}

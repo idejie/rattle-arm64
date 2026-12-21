@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/idejie/rattle-arm64/releases/tag/v0.1.0-alpha.1">Download</a> ·
+  <a href="https://github.com/idejie/rattle-arm64/releases/tag/v0.2.0-alpha.1">Download</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#replay-the-demo">Replay the demo</a> ·
   <a href="#language-support">Language support</a> ·
@@ -18,24 +18,40 @@
 This independent, experimental backend connects [Rattle’s reference frontend](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference) to LLVM. You can inspect every step from source to a native macOS executable, then rebuild from the saved intermediate representation (MIR) alone.
 
 > [!IMPORTANT]
-> The Mac backend supports a small `u8` subset. It skips borrow checking, contract proofs, and machine-code verification. Use trusted inputs only.
+> The Mac backend supports a small unsigned integer subset. Default builds skip borrow checking, contract proofs and machine-code verification. Optional checks cover specific kernels. Use trusted inputs only.
 
 ## Quick start
 
 ### Download the Apple Silicon preview
 
-[**Download macOS ARM64 · v0.1.0-alpha.1**](https://github.com/idejie/rattle-arm64/releases/download/v0.1.0-alpha.1/rattle-arm64-v0.1.0-alpha.1-macos-arm64.tar.gz) · [SHA256SUMS](https://github.com/idejie/rattle-arm64/releases/download/v0.1.0-alpha.1/SHA256SUMS) · [Release notes](https://github.com/idejie/rattle-arm64/releases/tag/v0.1.0-alpha.1)
+[**Download macOS ARM64 · v0.2.0-alpha.1**](https://github.com/idejie/rattle-arm64/releases/download/v0.2.0-alpha.1/rattle-arm64-v0.2.0-alpha.1-macos-arm64.tar.gz) · [SHA256SUMS](https://github.com/idejie/rattle-arm64/releases/download/v0.2.0-alpha.1/SHA256SUMS) · [Release notes](https://github.com/idejie/rattle-arm64/releases/tag/v0.2.0-alpha.1)
 
 Save both files in the same directory. Open Terminal in that directory and run the following commands. Continue only if the checksum passes.
 
 ```sh
 shasum -a 256 -c SHA256SUMS &&
-tar -xzf rattle-arm64-v0.1.0-alpha.1-macos-arm64.tar.gz &&
-cd rattle-arm64-v0.1.0-alpha.1-macos-arm64 &&
+tar -xzf rattle-arm64-v0.2.0-alpha.1-macos-arm64.tar.gz &&
+cd rattle-arm64-v0.2.0-alpha.1-macos-arm64 &&
 ./demo
 ```
 
 Expect **42, 81, and 55**. The three prebuilt examples require no developer tools. To compile your own program, follow the [preview guide](release/README.md) with Python 3.10+ and Apple Clang. The binaries use ad hoc signatures and lack Apple notarization. If macOS blocks them, build from source below.
+
+### New in v0.2.0-alpha.1
+
+Replay Bob’s original `is_closed` from the bundled official binary MIR.
+From the extracted preview directory, use native Python 3.10+ and Apple Clang.
+
+```sh
+./rattle link mac/fixtures/bob/kernel.rtm --entry is_closed -O3 -o build/mesh.dylib
+python3 mac/test_rtm.py
+```
+
+The upstream MIR export runs on Linux. Linking and testing run locally on Apple Silicon.
+The [Lean proofs](https://github.com/idejie/rattle-arm64/tree/v0.2.0-alpha.1/proofs)
+cover the tested ARM64 sort through return or allocation trap and the mesh entry guards.
+The remaining mesh caller and compiler are experimental. Proof checking runs separately.
+
 
 ### Build from source
 
@@ -85,17 +101,54 @@ The [animation generator](bench/demo.py) goes one step further and deletes its t
 
 ## Language support
 
+[Compile official binary MIR](docs/official-mir.md) directly through LLVM on Apple Silicon.
+Choose a function from a trusted upstream crate. The same backend builds a numeric
+example and [Bob's unmodified mesh check](docs/bob-rtm.md) without C++ or Rust on the Mac.
+
+```sh
+./mac/rattle link mac/fixtures/generic/metrics.rtm --entry tally -O3 -o build/tally.dylib
+./mac/rattle link mac/fixtures/bob/kernel.rtm --entry is_closed -O3 -o build/mir/native3.dylib
+```
+
+Optional Z3 checks compare supported scalar MIR with the linked ARM64 instructions.
+A [Lean proof](proofs/README.md) connects radix scatter, binary search and closure
+in an executable algorithm model. For the mesh benchmark, Lean also decodes
+linked ARM64 instructions for edge packing, reversal, duplicate detection,
+binary search and all 42 sorting loops. The generated `Linked.sorted` theorem
+proves equality with the radix model under a structured loop schedule and
+separate buffers. [Linked.function_result](proofs/README.md#sort-function-contract)
+extends the model to shared memory, stack restoration and allocation contracts.
+[The ARM64 proof](proofs/README.md#from-sort-entry-to-the-caller) now spans
+the linked `_sort` symbol through return to the caller, including
+[all 42 physical loops](proofs/README.md#composing-all-42-loops). Under the
+stated memory and runtime contracts, `Linked.sort_refinement` proves the
+output array, return PC, stack pointer, preserved registers and call history
+agree with the Lean model. [`Linked.sort_outcome`](proofs/README.md#allocation-failures)
+also covers null allocator results through the terminal ARM64 break instruction.
+For Bob's original [`is_closed` entry](proofs/README.md#mesh-entry), Lean checks
+the slice ABI, stack frame and guards up to the first vertex range loop.
+The rest of the mesh caller and the compiler still have separate proof obligations.
+
+The table below describes the separate text MIR profile.
+
 | Supported today | Outside the current subset |
 | --- | --- |
-| `u8` arguments, return values, constants, and locals | Aggregates, pointers, and floating point |
-| Checked addition, subtraction, multiplication, and comparisons | Division and SIMD |
-| Direct calls, selected branches and loops | Threads and the standard library |
+| `u8`, `u16`, `u32`, `u64`, `usize`, and booleans | General pointers and floating point |
+| Checked arithmetic, unsigned division, remainder, and comparisons | Signed arithmetic and SIMD |
+| Simple structs, tuples, field reads and writes | Slice indexing, Vec and general generics |
+| Direct calls, unsigned callbacks, selected branches and loops | Threads and the standard library |
 
-The reference frontend still assumes x86-64 data layouts. The backend handles these scalar examples without implementing the full Darwin ABI. See the [compiler guide](mac/README.md) for details.
+The downloadable alpha.1 preview is limited to `u8`. Build from source for wider integers and `-O3`. The entry point remains `fn main() -> u8`.
+
+The reference frontend still assumes x86-64 data layouts. The backend handles these examples without implementing the full Darwin ABI. See the [compiler guide](mac/README.md) for details.
 
 Run `python3 mac/test_native.py` to check the [examples](mac/examples), MIR replay, boundary values, overflow traps, and diagnostics.
 
 ## Benchmarks
+
+[Bob mesh checker](docs/bob-mesh.md) · Compile a Rattle adaptation of the closed-mesh algorithm, inspect a Bob OBJ export on Apple Silicon and compare against the original algorithm compiled with Rust.
+
+[Bob edge functions](docs/bob-edges.md) · On an M5 Max, optimized Rattle and Rust both averaged about 0.45 ns per call in the median run for packing and reversing an edge. The experiment checks the linked ARM64 instructions against two specifications and runs Bob’s official proof separately on Linux.
 
 On one **Apple M5 Max**, the x86-64 builds of two functions took **1.30–1.75× as long** under Rosetta as the native ARM64 builds of the same MIR. Native `flg` timings were within 0.4% of Rust in both runs. The `mod_rm` timings varied more between runs.
 

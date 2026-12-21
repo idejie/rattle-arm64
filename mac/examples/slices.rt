@@ -1,0 +1,13 @@
+fn read(row: &[u32; 3], index: usize) -> u32 {
+    row[index]
+}
+
+fn load(x: &u32) -> u32 {
+    *x
+}
+
+pub fn pick(rows: &[[u32; 3]], i: usize, j: usize) -> u32 {
+    let mut copy: [u32; 3] = [0, 1, 2];
+    copy[j] = read(rows[i], j);
+    load(&copy[j])
+}
