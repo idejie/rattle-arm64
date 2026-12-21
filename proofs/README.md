@@ -148,6 +148,8 @@ An unknown word in the image cannot execute as a runtime call.
 | Linked theorem | What Lean establishes | Required evidence |
 | --- | --- | --- |
 | [short_result](A64Return.lean) | Entry through stack spills, length test, reloads and RET preserves all general registers, SP, calls and the input array | Length below two, live entry, bounded registers, valid disjoint stack and array |
+| [count_result](A64CountBudget.lean) | All 16 bulk and tail loops terminate at the fall-through PC, increment the histogram and preserve memory outside it | Live cursor, complete groups, disjoint valid word spans, bounded keys, digits and counters |
+| [execution_bound](A64Budget.lean) | Every successful dynamic-budget run has a single-step witness of at most 64 times the number of available transitions | A successful run, including an observable trap |
 | [scan_result](A64Prefix.lean) | Each of the eight physical prefix loops writes every exclusive sum and reaches its fall-through PC after exactly the bin count times the padded block length | Initial scan state, nonwrapping histogram and bounded sums |
 | [tail_result](A64Tail.lean) | From the first reload, the machine pops the frame, branches to free and returns to the reloaded LR with the post-pop SP, memory and x19 through x29 | Live state at the reload block and the atomic free contract |
 | [validated_result](A64Run.lean) | A particular execution reaches the caller with the expected output, SP, saved registers and allocation protocol | Normal contract and a successful comparison with the structured evaluator including call history |
@@ -160,14 +162,62 @@ the loop addresses and instruction lists. Lean checks them against the image.
 The generic block theorem is independent of register allocation. The linked
 witnesses still expect the reviewed instruction patterns.
 
-The executable checks use a budget of 24,000 blocks of at most 64 instructions
-each. Budget exhaustion fails the check. The continuation must be aligned and
-outside the image and stubs. Seven runs cover lengths 0, 1, 2, 7, 8, 9 and 13.
-The first six also compare call histories. The sparse example uses the faster
-reference. Negative tests cover insufficient fuel, invalid continuations,
-an undefined instruction, a reversed condition and a changed scatter value.
-Four forced allocation failures check traps and call logs. These runs use
-Lean's evaluator and supply regression evidence only.
+### Histogram count from physical words
+
+Each stage has a bulk loop of five or six keys and a scalar remainder
+loop. The certificate reuses the ordered data operations from the stage
+proof. [Instruction expansion](A64CountStep.lean) specifies the exact
+registers, address scales and paired load offsets. Lean compares the entire
+expanded body and latch with the physical decode, retaining NOPs for timing.
+It checks [the address sequence](A64CountGroup.lean) independently of
+the final histogram. Each digit must select a valid bin twice, first for
+the read and then for the incremented value. The [memory relation](A64CountMem.lean)
+covers the remaining source span, current histogram and every word address
+outside the histogram. It permits repeated keys and nonzero starting counts.
+
+[The cursor invariant](A64CountLoop.lean) tracks the pointer bias, mask,
+remaining keys, negative bulk counter and scalar countdown. The branch
+condition follows from 64-bit subtraction and comparison. The
+[loop induction](A64Count.lean) consumes one group at a time. For group
+width `w`, input length `w*k` and physical loop length `L` including the
+back edge, the result is reached after exactly `k*L` single steps. For
+zero groups the cursor starts at the exit. The initial histogram plus
+the digit counts must fit in a word. Proving that the dispatcher establishes
+the cursor for both loops remains a separate obligation.
+
+### Execution limits and diagnostics
+
+For an image with `W` words and `n` input keys the conservative budget is
+
+```text
+W * (1 + n + max(2048, min(n, 65536))) + 16 + 1
+```
+
+The runner spends one unit per chunk of up to 64 instructions or per
+fallback step. The last unit observes the exit. The formula allows up to
+16 atomic calls. It charges each static word for straight-line execution,
+streaming and scans. [The schedule lemma](A64Budget.lean) bounds the sum
+given those visit limits. [The execution theorem](A64Meter.lean) proves
+that a trace of this cost fits the budget. Establishing those visit limits
+and termination from every legal function entry remains open.
+
+For count loops, [budget_result](A64CountBudget.lean) proves both the
+bound and successful execution from the loop invariant without requiring
+a prior successful run. The proof splits long padded bodies at the runner's
+64-instruction cuts and proves each cut precedes the exit. The meter
+distinguishes exhaustion, invalid fetch or instruction, runtime rejection,
+traps and normal exits. Its state projection equals the original interpreter.
+Increasing fuel preserves any completed outcome.
+
+The continuation must be aligned and outside the image and stubs.
+Eight runs cover lengths 0, 1, 2, 7, 8, 9, 13 and 12,001. The first six
+also compare call histories. The large dense case has one key of 12,000
+and 12,000 zeros. The test reproduces exhaustion at the old 24,000-chunk
+limit and checks the dynamic run against the proven reference. Other
+negative tests cover invalid continuations, an undefined instruction,
+a reversed condition, a changed scatter value and each of 16 shifted
+count back edges. Four forced allocation failures check traps and call logs.
+These runs use Lean's evaluator and supply regression evidence only.
 
 ## Run the checks
 
@@ -215,7 +265,9 @@ To replay the generated certificate and the standalone model, run
 mkdir -p build/proofs
 export LEAN_PATH="$PWD/build/proofs"
 for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Schedule A64Groups A64Neon A64Sort A64Heap A64Function A64Shell \
-    A64Step A64Blocks A64Run A64Short A64Return A64Validate A64Tail A64Prefix; do
+    A64Step A64Blocks A64Run A64Short A64Return A64Validate A64Tail A64Prefix \
+    A64Budget A64CountMem A64CountStep A64CountGroup A64CountLoop A64Count \
+    A64Meter A64CountBudget; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
 lean -s65536 -DwarningAsError=true build/mir/native3.dylib.lean
@@ -231,7 +283,7 @@ handwritten. Python and otool recover control flow, resolve symbols and
 associate the trace fragments with their roles. For lengths of two or more, a universal
 entry-to-return theorem still requires proving that the machine reaches each
 loop with the right live registers, flags and memory. The remaining steps
-include mask reduction, schedule selection, count and scatter, transitions
+include mask reduction, schedule selection, stable scatter, transitions
 between passes and preservation of the saved frame across runtime calls.
 The two conditional theorems do not establish that their execution checks
 succeed for every valid input.

@@ -166,7 +166,9 @@ remain separate. The [function contract](../proofs/README.md#sort-function-contr
 adds a common word heap, scheduling arithmetic, register setup, stack
 restoration and a runtime call protocol. The [small-step interpreter](../proofs/README.md#from-physical-instructions-to-basic-blocks)
 executes physical words and proves block composition, the short return,
-all eight prefix scans and the final reload and free sequence. The longer
+all 16 histogram count loops, all eight prefix scans and the final reload
+and free sequence. [Count loop termination](../proofs/README.md#histogram-count-from-physical-words)
+includes physical instruction counts and the executable budget. The longer
 paths still require a successful per-input execution check. System library
 calls have assumed contracts.
 
@@ -281,3 +283,24 @@ over nine rounds for 10,000 triangles.
 | Dense | 0.3081 | 0.3085 | 0.4320 |
 | Dense near u32 limit | 0.3052 | 0.3080 | 0.4282 |
 | Spaced by 400,003 | 0.4786 | 0.4798 | 0.4045 |
+
+### Physical count loops and dynamic budgets
+
+The [count regression](benchmarks/count-budget.json) ran after the offline
+proof jobs completed. The current and previous native text sections matched
+byte for byte. All 6,115 mesh comparisons passed. The table shows median
+milliseconds over nine rounds of 10,000 triangles. Differences between the
+two native columns reflect timing variability.
+
+| Vertex IDs | Native ARM64 | Previous library | Rust |
+| --- | ---: | ---: | ---: |
+| Dense | 0.2933 | 0.3008 | 0.4037 |
+| Dense near u32 limit | 0.2970 | 0.3048 | 0.4073 |
+| Spaced by 400,003 | 0.4562 | 0.4588 | 0.4021 |
+
+The normal and padded images both passed the 16 count certificates. Each
+replay rejected 16 individually shifted count back edges. The 12,001-key
+example exhausted the historical limit and passed with the new budget.
+Separate interpreter probes passed at 65,536 and 65,537 keys with one
+nonzero key equal to the length minus one. These two cases exercise the
+dense bin limit and the switch to sparse sorting.

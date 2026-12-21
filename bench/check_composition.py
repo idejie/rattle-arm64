@@ -43,7 +43,7 @@ def check(native, library):
 
         def run(*args, data=''):
             proc = subprocess.run([lean, *args], cwd=root, env=env, text=True,
-                                  input=data, stdout=subprocess.PIPE, timeout=120)
+                                  input=data, stdout=subprocess.PIPE, timeout=300)
             if proc.returncode:
                 raise RuntimeError(proc.stdout or f'Lean exited with {proc.returncode}')
             return proc.stdout
@@ -53,7 +53,9 @@ def check(native, library):
         for module in ('Radix', 'Scatter', 'Closure', 'A64', 'A64Scan', 'A64Pairs',
                        'A64Data', 'A64Schedule', 'A64Groups', 'A64Neon', 'A64Sort',
                        'A64Heap', 'A64Function', 'A64Shell', 'A64Step', 'A64Blocks',
-                       'A64Run', 'A64Short', 'A64Return', 'A64Validate', 'A64Tail', 'A64Prefix'):
+                       'A64Run', 'A64Short', 'A64Return', 'A64Validate', 'A64Tail', 'A64Prefix',
+                       'A64Budget', 'A64CountMem', 'A64CountStep', 'A64CountGroup',
+                       'A64CountLoop', 'A64Count', 'A64Meter', 'A64CountBudget'):
             run('-DwarningAsError=true', '-o', Path(tmp)/(module+'.olean'),
                 root/'proofs'/(module+'.lean'))
         audit = Path(tmp)/'Audit.lean'
@@ -74,11 +76,13 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
         proposal.write_text(proposals(parts))
         ops = witnesses(run(proposal))
         image = arm_steps.machine(library)
-        proof = certificate(parts, ops, arm_steps.step_proofs(image))
+        proof = certificate(parts, ops, arm_steps.step_proofs(image, parts))
         linked.write_text(f'-- Mach-O SHA256 {digest}\n' + proof)
         output = run(audit) + run('-s65536', f'--root={tmp}', '-DwarningAsError=true', '-o',
                                   Path(tmp)/'Linked.olean', linked)
         names += ('Linked.sorted', 'Linked.checked', 'Linked.function_result',
+                  'Linked.count_result', 'Linked.execution_bound',
+                  'A64.ISA.scheduled_execution', 'A64.ISA.inspect_eq', 'A64.ISA.run_mono',
                   'Linked.scan_result', 'Linked.short_result', 'Linked.tail_result',
                   'Linked.validated_result', 'Linked.checked_simulation')
         for name in names:
