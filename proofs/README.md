@@ -128,6 +128,47 @@ checks alignment and physical branch displacements for 50 transfers outside
 the loop traces. Python supplies the association between addresses, roles and
 stub names. The checker expects the reviewed scheduling and register patterns.
 
+## From physical instructions to basic blocks
+
+[The exporter](../bench/arm_steps.py) also writes the contiguous words of
+`_sort` in address order to `Linked.image`. The image keeps padding, branch
+immediates and the four external stub addresses. This representation is
+independent of the order used for the structured loop witnesses.
+
+[The small-step interpreter](A64Step.lean) implements the integer, memory,
+pair and NEON subset used here. It tracks the PC, SP, general registers,
+two-lane vectors, NZCV, shared word memory, call log and trap state.
+[The block theorem](A64Blocks.lean) equates a fold over any successfully
+decoded block with exactly as many single steps as instructions. It preserves
+the entire resulting state, including the destination selected by a branch.
+A block ends at a control transfer, a trap or the chosen instruction limit.
+`path_sound` composes these equalities across blocks and external calls.
+An unknown word in the image cannot execute as a runtime call.
+
+| Linked theorem | What Lean establishes | Required evidence |
+| --- | --- | --- |
+| [short_result](A64Return.lean) | Entry through stack spills, length test, reloads and RET preserves all general registers, SP, calls and the input array | Length below two, live entry, bounded registers, valid disjoint stack and array |
+| [scan_result](A64Prefix.lean) | Each of the eight physical prefix loops writes every exclusive sum and reaches its fall-through PC after exactly the bin count times the padded block length | Initial scan state, nonwrapping histogram and bounded sums |
+| [tail_result](A64Tail.lean) | From the first reload, the machine pops the frame, branches to free and returns to the reloaded LR with the post-pop SP, memory and x19 through x29 | Live state at the reload block and the atomic free contract |
+| [validated_result](A64Run.lean) | A particular execution reaches the caller with the expected output, SP, saved registers and allocation protocol | Normal contract and a successful comparison with the structured evaluator including call history |
+| [checked_simulation](A64Validate.lean) | The machine and structured evaluator agree on the result array, PC, SP and saved registers for a checked execution | Normal contract and a successful run against a merge-sort reference proven equal to the radix model |
+
+The scan proof inducts over arbitrary histogram contents. The invariant
+tracks the running total, offset, loop PC and every bin before and after
+the current position. Padding contributes to the step count. Python proposes
+the loop addresses and instruction lists. Lean checks them against the image.
+The generic block theorem is independent of register allocation. The linked
+witnesses still expect the reviewed instruction patterns.
+
+The executable checks use a budget of 24,000 blocks of at most 64 instructions
+each. Budget exhaustion fails the check. The continuation must be aligned and
+outside the image and stubs. Seven runs cover lengths 0, 1, 2, 7, 8, 9 and 13.
+The first six also compare call histories. The sparse example uses the faster
+reference. Negative tests cover insufficient fuel, invalid continuations,
+an undefined instruction, a reversed condition and a changed scatter value.
+Four forced allocation failures check traps and call logs. These runs use
+Lean's evaluator and supply regression evidence only.
+
 ## Run the checks
 
 Use the [upstream export and toolchain instructions](../docs/bob-rtm.md) for
@@ -173,10 +214,11 @@ To replay the generated certificate and the standalone model, run
 ```sh
 mkdir -p build/proofs
 export LEAN_PATH="$PWD/build/proofs"
-for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Schedule A64Groups A64Neon A64Sort A64Heap A64Function A64Shell; do
+for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Schedule A64Groups A64Neon A64Sort A64Heap A64Function A64Shell \
+    A64Step A64Blocks A64Run A64Short A64Return A64Validate A64Tail A64Prefix; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
-lean -DwarningAsError=true build/mir/native3.dylib.lean
+lean -s65536 -DwarningAsError=true build/mir/native3.dylib.lean
 printf '3 0 1 2 2 1 0\n2 0 0 1\n' | lean --run proofs/Run.lean
 ```
 
@@ -186,12 +228,19 @@ The two outputs should be true and false, respectively.
 
 The decoder, machine operations and translation of the mesh predicate are
 handwritten. Python and otool recover control flow, resolve symbols and
-associate the trace fragments with their roles. The certificate checks the
-normalized shell and the semantics of the structured function separately.
-It lacks a forward simulation from a PC-stepping A64 interpreter to that
-function. In particular register transfers between blocks, flags, the
-selection of each next PC and memory accesses inside unrolled groups are
-summarized. A matching shell alone cannot establish that simulation.
+associate the trace fragments with their roles. For lengths of two or more, a universal
+entry-to-return theorem still requires proving that the machine reaches each
+loop with the right live registers, flags and memory. The remaining steps
+include mask reduction, schedule selection, count and scatter, transitions
+between passes and preservation of the saved frame across runtime calls.
+The two conditional theorems do not establish that their execution checks
+succeed for every valid input.
+
+The interpreter uses immutable code and a word map indexed by byte address.
+Missing data cells read as zero. The model omits page faults, overlapping
+unaligned accesses and process-level exceptions. Runtime stubs take supplied
+allocation addresses and replace x0 through x17 with a supplied clobber
+pattern before installing results. This abstracts away library internals.
 
 The heap is a mathematical word map. The caller must provide valid, aligned,
 nonwrapping, disjoint storage for the active arrays and stack. Normal paths

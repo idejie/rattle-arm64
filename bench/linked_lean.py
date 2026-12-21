@@ -162,7 +162,7 @@ theorem stage{i}_ok : stage{i}.Valid {i} := ⟨count{i}_ok, scatter{i}_ok, by de
 '''
 
 
-def certificate(parts, ops):
+def certificate(parts, ops, machine_proof=''):
     shared, body, finish, pairs, vector, scalar = parts[:6]
     horizontal, reject = parts[-2:]
     edges = ',\n  '.join(f'({pc:#x},{w:#x},{dest:#x},{locations(path)})'
@@ -173,7 +173,7 @@ def certificate(parts, ops):
     split = '|'.join(['rfl']*8)
     proofs = '\n'.join(f'  · exact stage{i}_ok' for i in range(8))
     ab, bc, ca, rotate = map(hex, shared)
-    return f"""import A64Shell
+    return f"""import A64Prefix
 
 namespace Linked
 open A64.Data
@@ -248,5 +248,6 @@ theorem function_result (c : CPU) (tmp hist : Nat) (volatile : Radix.Buffer)
 #print axioms sorted
 #print axioms checked
 
+{machine_proof}
 end Linked
 """

@@ -164,9 +164,11 @@ histogram counts, prefix scans and stable scatter. It proves equality with
 the Lean radix model for bounded lists of unsigned 64-bit keys. The Z3 queries
 remain separate. The [function contract](../proofs/README.md#sort-function-contract)
 adds a common word heap, scheduling arithmetic, register setup, stack
-restoration and a runtime call protocol. A full binary theorem still needs
-a simulation relating the PC and live machine state at every instruction to
-the structured evaluator. System library calls have assumed contracts.
+restoration and a runtime call protocol. The [small-step interpreter](../proofs/README.md#from-physical-instructions-to-basic-blocks)
+executes physical words and proves block composition, the short return,
+all eight prefix scans and the final reload and free sequence. The longer
+paths still require a successful per-input execution check. System library
+calls have assumed contracts.
 
 ## Measurements
 
@@ -264,3 +266,18 @@ words in 630 cases. With each allocator forced to return null, both dense
 and sparse calls trapped. Zero- and one-element inputs bypassed allocation.
 These tests exercise reassembled code with a test harness. The generated
 Lean certificate uses the unmodified library.
+
+### Physical instruction checks
+
+The [small-step run](benchmarks/small-step.json) repeats the comparison on
+the same binaries after both certificate jobs exited. The earlier run
+overlapped the relocation checks and showed more timing variation. All
+6,115 mesh comparisons passed. The native text matched the previous text
+byte for byte. The new proofs run offline. Values are median milliseconds
+over nine rounds for 10,000 triangles.
+
+| Vertex IDs | Native ARM64 | Previous library | Rust |
+| --- | ---: | ---: | ---: |
+| Dense | 0.3081 | 0.3085 | 0.4320 |
+| Dense near u32 limit | 0.3052 | 0.3080 | 0.4282 |
+| Spaced by 400,003 | 0.4786 | 0.4798 | 0.4045 |

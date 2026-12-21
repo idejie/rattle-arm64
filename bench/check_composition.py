@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
+import arm_steps
 import bob_mesh as mesh
 from linked_lean import certificate, extract, proposals, witnesses, words
 
@@ -51,7 +52,8 @@ def check(native, library):
             raise ValueError('Expected Lean 4.19.0')
         for module in ('Radix', 'Scatter', 'Closure', 'A64', 'A64Scan', 'A64Pairs',
                        'A64Data', 'A64Schedule', 'A64Groups', 'A64Neon', 'A64Sort',
-                       'A64Heap', 'A64Function', 'A64Shell'):
+                       'A64Heap', 'A64Function', 'A64Shell', 'A64Step', 'A64Blocks',
+                       'A64Run', 'A64Short', 'A64Return', 'A64Validate', 'A64Tail', 'A64Prefix'):
             run('-DwarningAsError=true', '-o', Path(tmp)/(module+'.olean'),
                 root/'proofs'/(module+'.lean'))
         audit = Path(tmp)/'Audit.lean'
@@ -71,14 +73,25 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
         proposal = Path(tmp)/'Proposals.lean'
         proposal.write_text(proposals(parts))
         ops = witnesses(run(proposal))
-        linked.write_text(f'-- Mach-O SHA256 {digest}\n' + certificate(parts, ops))
-        output = run(audit) + run('-DwarningAsError=true', linked)
-        names += ('Linked.sorted', 'Linked.checked', 'Linked.function_result')
+        image = arm_steps.machine(library)
+        proof = certificate(parts, ops, arm_steps.step_proofs(image))
+        linked.write_text(f'-- Mach-O SHA256 {digest}\n' + proof)
+        output = run(audit) + run('-s65536', f'--root={tmp}', '-DwarningAsError=true', '-o',
+                                  Path(tmp)/'Linked.olean', linked)
+        names += ('Linked.sorted', 'Linked.checked', 'Linked.function_result',
+                  'Linked.scan_result', 'Linked.short_result', 'Linked.tail_result',
+                  'Linked.validated_result', 'Linked.checked_simulation')
         for name in names:
             match = re.search(rf"'{re.escape(name)}' depends on axioms: \[([^\]]*)\]", output)
             if not match or set(match[1].split(', ')) - {'propext', 'Classical.choice', 'Quot.sound'}:
                 raise ValueError(f'Unexpected proof dependencies for {name}: {output}')
         print(output, end='')
+        sample = Path(tmp)/'Replay.lean'
+        sample.write_text('import Linked\n' + arm_steps.regression(image))
+        actual = run('-s65536', sample)
+        if 'PC execution and fault checks passed' not in actual:
+            raise ValueError('missing raw execution checks')
+        print(actual, end='')
         for kind in ('rotation', 'back_edge', 'duplicate_exit', 'histogram_store',
                      'count_increment', 'scatter_value', 'neon_lane', 'horizontal_lane'):
             bad = [list(group) for group in parts]

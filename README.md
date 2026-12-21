@@ -102,7 +102,10 @@ binary search and all 42 sorting loops. The generated `Linked.sorted` theorem
 proves equality with the radix model under a structured loop schedule and
 separate buffers. [Linked.function_result](proofs/README.md#sort-function-contract)
 extends the model to shared memory, stack restoration and allocation contracts.
-Full binary verification remains open.
+The [small-step proofs](proofs/README.md#from-physical-instructions-to-basic-blocks)
+cover the complete short return, all eight histogram scans and the final
+tail call. For longer inputs, agreement from entry to return still depends
+on checking each execution.
 
 The table below describes the separate text MIR profile.
 
