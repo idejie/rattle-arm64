@@ -55,7 +55,9 @@ def check(native, library):
                        'A64Heap', 'A64Function', 'A64Shell', 'A64Step', 'A64Blocks',
                        'A64Run', 'A64Short', 'A64Return', 'A64Validate', 'A64Tail', 'A64Prefix',
                        'A64Budget', 'A64CountMem', 'A64CountStep', 'A64CountGroup',
-                       'A64CountLoop', 'A64Count', 'A64Meter', 'A64CountBudget'):
+                       'A64CountLoop', 'A64Count', 'A64Meter', 'A64CountBudget',
+                       'A64ScatterMem', 'A64ScatterStep', 'A64ScatterGroup', 'A64ScatterLoop',
+                       'A64ScatterPass', 'A64Scatter', 'A64ScatterReplay'):
             run('-DwarningAsError=true', '-o', Path(tmp)/(module+'.olean'),
                 root/'proofs'/(module+'.lean'))
         audit = Path(tmp)/'Audit.lean'
@@ -81,7 +83,7 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
         output = run(audit) + run('-s65536', f'--root={tmp}', '-DwarningAsError=true', '-o',
                                   Path(tmp)/'Linked.olean', linked)
         names += ('Linked.sorted', 'Linked.checked', 'Linked.function_result',
-                  'Linked.count_result', 'Linked.execution_bound',
+                  'Linked.count_result', 'Linked.scatter_result', 'Linked.execution_bound',
                   'A64.ISA.scheduled_execution', 'A64.ISA.inspect_eq', 'A64.ISA.run_mono',
                   'Linked.scan_result', 'Linked.short_result', 'Linked.tail_result',
                   'Linked.validated_result', 'Linked.checked_simulation')
@@ -91,9 +93,12 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
                 raise ValueError(f'Unexpected proof dependencies for {name}: {output}')
         print(output, end='')
         sample = Path(tmp)/'Replay.lean'
-        sample.write_text('import Linked\n' + arm_steps.regression(image))
+        sample.write_text('import Linked\nimport A64ScatterReplay\n'
+                          '#eval A64.ISA.Scatter.replayAll Linked.image Linked.scatters\n'
+                          + arm_steps.regression(image))
         actual = run('-s65536', sample)
-        if 'PC execution and fault checks passed' not in actual:
+        if '32 stable scatter replays passed' not in actual or \
+                '64 scatter mutations' not in actual or 'PC execution and fault checks passed' not in actual:
             raise ValueError('missing raw execution checks')
         print(actual, end='')
         for kind in ('rotation', 'back_edge', 'duplicate_exit', 'histogram_store',

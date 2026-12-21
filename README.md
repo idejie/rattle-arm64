@@ -103,11 +103,10 @@ proves equality with the radix model under a structured loop schedule and
 separate buffers. [Linked.function_result](proofs/README.md#sort-function-contract)
 extends the model to shared memory, stack restoration and allocation contracts.
 The [small-step proofs](proofs/README.md#from-physical-instructions-to-basic-blocks)
-cover the complete short return, all 16 histogram count loops, all eight
-prefix scans and the final tail call. The count proofs establish exact
-instruction counts and termination under an input-dependent budget. For
-longer inputs, agreement from entry to return still depends
-on checking each execution.
+cover the short return, final tail call and 40 of the 42 physical sorting
+loops. The 16 count, eight scan and [16 stable scatter loops](proofs/README.md#stable-scatter-from-physical-words)
+have exact instruction counts under their entry invariants. Whole-function
+agreement for longer inputs still depends on checking each execution.
 
 The table below describes the separate text MIR profile.
 

@@ -19,7 +19,7 @@ def lower (n : Nat) : Ins → Op
 
 def legal (n : Nat) : Ins → Bool
   | .read d i => decide (scratch n d ∧ (i = 0 ∧ n = 1 ∨ i = 4 ∧ n = 5))
-  | .pair d e i => decide (scratch n d ∧ scratch n e ∧ i+1 < n)
+  | .pair d e i => decide (scratch n d ∧ scratch n e ∧ i+1 < n ∧ n ≠ 3)
   | .field d a k w => decide (scratch n d ∧ scratch n a ∧ (k = 0 → w = 11) ∧ w ≤ 64)
   | .mask d a _ | .inc d a => decide (scratch n d ∧ scratch n a)
   | .offset d a w => decide (scratch n d ∧ scratch n a ∧ (w = 9 ∨ w = 32))
@@ -70,7 +70,7 @@ theorem one (c : Setup l xs m n r) (h : Match l xs m n r p s f)
   have len := c.enough
   have cap := l.bound
   have base := (h.keep 21 (by unfold scratch; omega) (by decide)).trans c.base
-  have pair (hn : n ≠ 1) := (h.keep 11 (by simp [scratch,hn]) (by decide)).trans (c.pair hn)
+  have pair (hn : n ≠ 1) (bulk : n ≠ 3) := (h.keep 11 (by simp [scratch,hn]) (by decide)).trans (c.pair hn bulk)
   cases op <;> simp only [legal,decide_eq_true_eq] at ok
   case out => contradiction
   case read d i =>
@@ -82,13 +82,13 @@ theorem one (c : Setup l xs m n r) (h : Match l xs m n r p s f)
         hp,key,Nat.mul_one]
       exact (a.reg d _ hd (c.words 0 (by omega))).advance _ (by omega)
     · have key := h.key 4 (by omega)
-      have hp := pair (by decide)
+      have hp := pair (by decide) (by decide)
       simp [bias] at hp
       simp [lower,applyOp,stepData,post,S.base,hp,key]
       exact a.reg d _ hd (c.words 4 (by omega))
   case pair d e i =>
-    obtain ⟨hd,he,hi⟩ := ok
-    have hp := pair (by omega)
+    obtain ⟨hd,he,hi,bulk⟩ := ok
+    have hp := pair (by omega) bulk
     have addr : (s.get 11 + disp n i)%M = l.src+i*8 := by
       rw [hp,disp,Nat.add_mod_mod]
       have hb : bias n ≤ M := by unfold bias M; split <;> decide

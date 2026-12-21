@@ -69,7 +69,7 @@ theorem Cursor.setup {r : Route} {l : Layout} {m : Word} {s : S} (cur : Cursor r
     (width : r.n = 1 ∨ r.n = 5 ∨ r.n = 6) (len : r.n ≤ l.len)
     (xs : Buffer) (words : ∀ i, i < l.len → xs i < M) :
     Setup l xs m r.n s.get := by
-  refine ⟨len,words,cur.base,cur.full,cur.low,fun hn => ?_⟩
+  refine ⟨len,words,cur.base,cur.full,cur.low,fun hn _ => ?_⟩
   have := l.bound
   rw [(cur.bulk hn).1,Nat.mod_eq_of_lt (by unfold bias; split <;> omega)]
 

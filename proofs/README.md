@@ -149,6 +149,7 @@ An unknown word in the image cannot execute as a runtime call.
 | --- | --- | --- |
 | [short_result](A64Return.lean) | Entry through stack spills, length test, reloads and RET preserves all general registers, SP, calls and the input array | Length below two, live entry, bounded registers, valid disjoint stack and array |
 | [count_result](A64CountBudget.lean) | All 16 bulk and tail loops terminate at the fall-through PC, increment the histogram and preserve memory outside it | Live cursor, complete groups, disjoint valid word spans, bounded keys, digits and counters |
+| [scatter_result](A64Scatter.lean) | Each physical scatter loop terminates, writes in bounds, preserves the order of equal digits and leaves all words outside the histogram and destination intact | Valid disjoint aligned spans, a bounded register state, complete groups and a consistent partial pass |
 | [execution_bound](A64Budget.lean) | Every successful dynamic-budget run has a single-step witness of at most 64 times the number of available transitions | A successful run, including an observable trap |
 | [scan_result](A64Prefix.lean) | Each of the eight physical prefix loops writes every exclusive sum and reaches its fall-through PC after exactly the bin count times the padded block length | Initial scan state, nonwrapping histogram and bounded sums |
 | [tail_result](A64Tail.lean) | From the first reload, the machine pops the frame, branches to free and returns to the reloaded LR with the post-pop SP, memory and x19 through x29 | Live state at the reload block and the atomic free contract |
@@ -185,6 +186,51 @@ zero groups the cursor starts at the exit. The initial histogram plus
 the digit counts must fit in a word. Proving that the dispatcher establishes
 the cursor for both loops remains a separate obligation.
 
+### Stable scatter from physical words
+
+Each of eight stages has a three- or five-key bulk loop and a scalar tail.
+The exporter binds both to the physical words using the same stage witnesses
+as the structured proof. [Instruction expansion](A64ScatterStep.lean)
+checks the alternating destination register, the paired loads and the
+post-indexed pointer updates. [The store trace](A64ScatterGroup.lean)
+records the index and value of every destination store in program order.
+The certificate checks this list against successive digit cursors. This
+covers the five-key sequence that delays a store until after the next
+histogram read. The [memory invariant](A64ScatterMem.lean) keeps the
+source, histogram and destination disjoint, aligned and nonwrapping.
+
+Write the full input as `seen ++ xs ++ later`. The histogram initially
+contains the exclusive prefix sums for the full input plus the per-digit
+counts of `seen`. The destination already holds that prefix in stable
+order. For the first bulk loop, `seen` is empty. For a scalar tail,
+`later` is empty. The [prefix lemma](Scatter.lean) allows the two loops
+to share this invariant. The current loop must have an integral number
+of groups. With zero groups its cursor already points at the exit.
+
+[The latch proof](A64ScatterLoop.lean) covers a forward counter, a negative
+counter and a scalar countdown. [The induction](A64ScatterPass.lean)
+consumes one group and preserves the bounds needed by the remaining stores.
+For each occurrence of rank `i` in digit bucket `j` of `seen ++ xs`,
+[the result theorem](A64Scatter.lean) identifies its physical address as
+
+```text
+destination + 8 * (exclusivePrefix[j] + i)
+```
+
+The entire eight-byte slot fits in the destination. The proof also gives
+the final cursor of each bucket, exact contents of the destination including
+untouched slots, and a frame property for the rest of word memory. It derives
+successful execution and the exact number of steps from the entry invariant.
+The dispatch code still needs to establish these entry states and connect
+the bulk exit to the tail entry.
+
+[The replay suite](A64ScatterReplay.lean) runs two cases per loop, with
+all keys in one bucket or split across buckets. Distinct descending tags
+make tie order observable. It checks the source, destination, histogram,
+guards, trap state and exit PC. The suite changes the value, base and index
+registers of the first output store in each loop and executes each changed
+body. It also shifts each back edge and checks the physical block witness.
+
 ### Execution limits and diagnostics
 
 For an image with `W` words and `n` input keys the conservative budget is
@@ -210,7 +256,7 @@ traps and normal exits. Its state projection equals the original interpreter.
 Increasing fuel preserves any completed outcome.
 
 The continuation must be aligned and outside the image and stubs.
-Eight runs cover lengths 0, 1, 2, 7, 8, 9, 13 and 12,001. The first six
+Nine runs cover lengths 0, 1, 2, 7, 8, 9, 13, 31 and 12,001. The first six
 also compare call histories. The large dense case has one key of 12,000
 and 12,000 zeros. The test reproduces exhaustion at the old 24,000-chunk
 limit and checks the dynamic run against the proven reference. Other
@@ -267,7 +313,8 @@ export LEAN_PATH="$PWD/build/proofs"
 for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Schedule A64Groups A64Neon A64Sort A64Heap A64Function A64Shell \
     A64Step A64Blocks A64Run A64Short A64Return A64Validate A64Tail A64Prefix \
     A64Budget A64CountMem A64CountStep A64CountGroup A64CountLoop A64Count \
-    A64Meter A64CountBudget; do
+    A64Meter A64CountBudget A64ScatterMem A64ScatterStep A64ScatterGroup \
+    A64ScatterLoop A64ScatterPass A64Scatter A64ScatterReplay; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
 lean -s65536 -DwarningAsError=true build/mir/native3.dylib.lean
@@ -283,7 +330,7 @@ handwritten. Python and otool recover control flow, resolve symbols and
 associate the trace fragments with their roles. For lengths of two or more, a universal
 entry-to-return theorem still requires proving that the machine reaches each
 loop with the right live registers, flags and memory. The remaining steps
-include mask reduction, schedule selection, stable scatter, transitions
+include mask reduction, schedule selection, transitions
 between passes and preservation of the saved frame across runtime calls.
 The two conditional theorems do not establish that their execution checks
 succeed for every valid input.

@@ -166,8 +166,8 @@ remain separate. The [function contract](../proofs/README.md#sort-function-contr
 adds a common word heap, scheduling arithmetic, register setup, stack
 restoration and a runtime call protocol. The [small-step interpreter](../proofs/README.md#from-physical-instructions-to-basic-blocks)
 executes physical words and proves block composition, the short return,
-all 16 histogram count loops, all eight prefix scans and the final reload
-and free sequence. [Count loop termination](../proofs/README.md#histogram-count-from-physical-words)
+all 16 histogram count loops, all eight prefix scans, all 16 stable scatter
+loops and the final reload and free sequence. [Count loop termination](../proofs/README.md#histogram-count-from-physical-words)
 includes physical instruction counts and the executable budget. The longer
 paths still require a successful per-input execution check. System library
 calls have assumed contracts.
@@ -304,3 +304,21 @@ example exhausted the historical limit and passed with the new budget.
 Separate interpreter probes passed at 65,536 and 65,537 keys with one
 nonzero key equal to the length minus one. These two cases exercise the
 dense bin limit and the switch to sparse sorting.
+
+### Physical stable scatter loops
+
+Both the original and padded layouts passed the Lean certificates for all
+16 scatter loops. Each layout passed 32 order-sensitive replays and rejected
+48 altered output stores and 16 shifted back edges. The native regression
+passed 6,115 mesh comparisons. The optimized Mach-O text section matched
+the previous build byte for byte. Certificate checking runs offline.
+
+The [scatter regression](benchmarks/stable-scatter.json) records nine rounds
+on 10,000 triangles. Times are medians in milliseconds. Small differences
+between identical native builds illustrate timing noise.
+
+| Vertex IDs | Native O3 | Previous | Rust |
+| --- | ---: | ---: | ---: |
+| Dense | 0.3069 | 0.3113 | 0.4641 |
+| Dense near u32 limit | 0.3130 | 0.3128 | 0.4489 |
+| Spaced by 400,003 | 0.4870 | 0.4918 | 0.4554 |

@@ -54,18 +54,19 @@ theorem separated (h : Buffer) {i j : Nat} (lt : i < j) :
 def Matches (d : Nat → Nat) (start dst : Buffer) (seen : List Nat) :=
   ∀ j i x, (group d seen j)[i]? = some x → dst (start j + i) = x
 
-theorem scatter_inv (d : Nat → Nat) (all : List Nat) (todo seen : List Nat)
-    (cursor dst : Buffer) (split : all = seen ++ todo)
+/-- A physical loop can stop before the scalar remainder. Previously
+    written members of each digit bucket keep their relative positions. -/
+theorem scatter_prefix (d : Nat → Nat) (all : List Nat) (todo seen later : List Nat)
+    (cursor dst : Buffer) (split : all = seen ++ (todo ++ later))
     (cur : ∀ j, cursor j = scan (count d all) j + count d seen j)
     (ok : Matches d (scan (count d all)) dst seen) :
-    Matches d (scan (count d all)) (scatter d todo cursor dst) all := by
+    Matches d (scan (count d all)) (scatter d todo cursor dst) (seen ++ todo) := by
   induction todo generalizing seen cursor dst with
   | nil =>
-    rw [List.append_nil] at split
-    subst seen
-    exact ok
+    simpa using ok
   | cons x xs ih =>
     rw [scatter]
+    rw [show seen ++ x::xs = (seen ++ [x]) ++ xs by simp]
     apply ih (seen ++ [x])
     · simpa using split
     · intro j
@@ -108,6 +109,15 @@ theorem scatter_inv (d : Nat → Nat) (all : List Nat) (todo seen : List Nat)
             rw [show i - (group d seen (d x)).length = n+1 from h] at hy
             simp at hy
         · simp [Ne.symm e] at hy
+
+theorem scatter_inv (d : Nat → Nat) (all : List Nat) (todo seen : List Nat)
+    (cursor dst : Buffer) (split : all = seen ++ todo)
+    (cur : ∀ j, cursor j = scan (count d all) j + count d seen j)
+    (ok : Matches d (scan (count d all)) dst seen) :
+    Matches d (scan (count d all)) (scatter d todo cursor dst) all := by
+  have h := scatter_prefix d all todo seen [] cursor dst (by simpa using split) cur ok
+  rw [← split] at h
+  exact h
 
 theorem matches_buckets (d : Nat → Nat) (xs : List Nat) (dst : Buffer)
     (ok : Matches d (scan (count d xs)) dst xs) (bins i : Nat)

@@ -173,7 +173,7 @@ def certificate(parts, ops, machine_proof=''):
     split = '|'.join(['rfl']*8)
     proofs = '\n'.join(f'  · exact stage{i}_ok' for i in range(8))
     ab, bc, ca, rotate = map(hex, shared)
-    return f"""import A64CountBudget
+    return f"""import A64Scatter
 
 namespace Linked
 open A64.Data

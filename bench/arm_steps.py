@@ -114,46 +114,58 @@ theorem route_valid : route.Valid bare := by
 """
 
 
-def count_routes(parts):
+def physical_routes(parts, scatter):
     """Use the same trace and data witnesses as the structured phase proofs."""
     definitions, names = [], []
+    role = 'scatter' if scatter else 'count'
+    prefix = 'store' if scatter else 'physical'
+    valid = 'Scatter.Valid' if scatter else 'Count.Route.Valid'
+    fields = 'by decide, by decide, by decide, by decide, by decide'
+    if not scatter:
+        fields += ', by decide, by decide'
+    checks = '  · intro src mask frame; rfl\n' * (2 if scatter else 1)
     for stage in range(8):
-        phase = f'count{stage}.code'
+        phase = f'{role}{stage}.code'
         for j, kind in enumerate(('bulk', 'tail')):
-            row = parts[6+5*stage+j]
-            name = f'physical{stage}_{kind}'
+            row = parts[6+5*stage+j+(3 if scatter else 0)]
+            name = f'{prefix}{stage}_{kind}'
             names.append(name)
             width = f'{phase}.size' if j == 0 else '1'
-            body = f'({phase}.{kind}.map (Count.lower {width}) ++ Count.latchOps {width})'
+            expand = f'Scatter.expand {stage}' if scatter else 'Count.lower'
+            latch = 'Scatter.control' if scatter else 'Count.latchOps'
+            body = f'({phase}.{kind}.map ({expand} {width}) ++ {latch} {width})'
             physical = ops([word for _, word in row[:-1]], 'body')
             definitions.append(f"""def {name} : Count.Route :=
   let body := {body}
   ⟨{row[0][0]:#x}, {width}, {stage}, {phase}.{kind}, {physical}⟩
 
-theorem {name}_ok : Count.Route.Valid bare {name} := by
-  unfold Count.Route.Valid
-  refine ⟨by decide, by decide, by decide, by decide, by decide,
-    by decide, by decide, ?_, ?_⟩
+theorem {name}_ok : {valid} bare {name} := by
+  unfold {valid}
+  refine ⟨{fields}, ?_, {"?_, ?_" if scatter else "?_"}⟩
   · intro src mask buffers initial; rfl
-  · intro src mask frame; rfl
-""")
+{checks}""")
     cases = '|'.join(['h'] * len(names))
     branches = '\n'.join(f'  · exact {n}_ok' for n in names)
     return '\n'.join(definitions) + f"""
-def counts : List Count.Route := [{', '.join(names)}]
+def {role}s : List Count.Route := [{', '.join(names)}]
 
-theorem counts_valid : ∀ r ∈ counts, Count.Route.Valid bare r := by
+theorem {role}s_valid : ∀ r ∈ {role}s, {valid} bare r := by
   intro r h
-  simp only [counts,List.mem_cons,List.not_mem_nil,or_false] at h
+  simp only [{role}s,List.mem_cons,List.not_mem_nil,or_false] at h
   rcases h with {cases} <;> subst r
 {branches}
 
-theorem counts_fit : ∀ r ∈ counts, Count.Route.Fits image r := by
+theorem {role}s_fit : ∀ r ∈ {role}s, Count.Route.Fits image r := by
   intro r h
-  simp only [counts,List.mem_cons,List.not_mem_nil,or_false] at h
+  simp only [{role}s,List.mem_cons,List.not_mem_nil,or_false] at h
   rcases h with {cases} <;> subst r <;> unfold Count.Route.Fits <;>
     exact ⟨by decide, by decide⟩
 
+"""
+
+
+def count_routes(parts):
+    return physical_routes(parts, False) + """
 theorem count_result (r : Count.Route) (linked : r ∈ counts) (e : Env)
     (l : Count.Layout) (m : BitVec 64) (xs : List Nat) (h : Radix.Buffer) (s : S)
     (input : Count.Input r l m xs) (cursor : Count.Cursor r l m s)
@@ -185,8 +197,34 @@ theorem execution_bound (e : Env) (s t : S)
 """
 
 
+def scatter_routes(parts):
+    return physical_routes(parts, True) + """
+theorem scatter_result (r : Count.Route) (linked : r ∈ scatters) (e : Env)
+    (l : Count.Layout) (z : Scatter.Target l) (m : BitVec 64)
+    (all seen xs later : List Nat) (b : Buffers) (s : S)
+    (input : Count.Input r l m xs) (cursor : Scatter.Cursor r z m s)
+    (view : Scatter.Memory z xs b s) (bounded : Count.Bounded r s)
+    (k : Nat) (size : l.len = r.n*k) (len : all.length = z.len)
+    (pre : Scatter.Prefix (digit r.stage m) all seen xs later b) :
+    Radix.WritesInBounds (digit r.stage m) z.len xs b.1 ∧
+    k*(r.ops.length+1) < sortBudget image l.len ∧
+    ∃ t, run (program image e) r.exitPC (sortBudget image l.len) s = some t ∧
+      steps (program image e) (k*(r.ops.length+1)) s = some t ∧
+      t.pc = r.exitPC ∧ t.trap = false ∧
+      Scatter.Final z (digit r.stage m) all seen xs b t := by
+  have cert := scatters_valid r linked
+  unfold Scatter.Valid at cert
+  rw [block_ext bare (program image e) rfl] at cert
+  exact Scatter.result image e r cert (scatters_fit r linked) z m all seen xs later b s
+    input cursor view bounded k size len pre
+
+#print axioms scatter_result
+"""
+
+
 def step_proofs(info, parts):
-    return declaration(info) + short_route(info) + scan_routes(info) + count_routes(parts) + """
+    routes = short_route(info) + scan_routes(info) + count_routes(parts) + scatter_routes(parts)
+    return declaration(info) + routes + """
 theorem short_result (s : S)
     (start : s.pc = image.start) (live : s.trap = false) (short : s.get 1 < 2)
     (space : 80 ≤ s.sp) (small : s.sp < A64.M) (bounded : ∀ i, s.get i < A64.M)
@@ -321,6 +359,28 @@ def failure (e : Env) (xs : List Nat) : IO Unit := do
     if block (program mutant env) (r.ops.length+1) r.pc == some (r.ops ++ [A64.ISA.Op.test r.pc 1]) then
       throw <| IO.userError "accepted a shifted count back edge"
   IO.println s!"rejected {{counts.length}} shifted count back edges"
+  for r in scatters do
+    let base := (r.pc - image.start) / 4
+    let some ix := (List.range r.ops.length).find? (fun i =>
+        let w := image.words[base+i]!
+        w &&& 0xffe0ffe0 == 0xf8207800 + Scatter.dest r.stage * 32)
+      | throw <| IO.userError "missing physical output store"
+    let expected := some (r.ops ++ [A64.ISA.Op.test r.pc 1])
+    unless block (program image env) (r.ops.length+1) r.pc == expected do
+      throw <| IO.userError "incorrect scatter witness"
+    for (i,mask) in [(ix,1),(ix,32),(ix,65536),(r.ops.length,32)] do
+      let changed := image.words[base+i]! ^^^ mask
+      let mutant := {{image with words := image.words.setIfInBounds (base+i) changed}}
+      if block (program mutant env) (r.ops.length+1) r.pc == expected then
+        throw <| IO.userError "accepted a changed scatter store or back edge"
+      if i == ix then
+        let caught ← try
+          Scatter.replay mutant r true
+          pure false
+        catch _ => pure true
+        unless caught do throw <| IO.userError "scatter replay missed a corrupted store"
+  IO.println s!"rejected {{4*scatters.length}} scatter mutations"
+  checkRun ((List.range 31).map fun i => (30-i)%4 * 2^32 + i%3)
   let large := 12000 :: List.replicate 12000 0
   let big := initial large
   let .exhausted _ := inspect (program image env) (big.get 30) 24000 big
