@@ -165,12 +165,14 @@ the Lean radix model for bounded lists of unsigned 64-bit keys. The Z3 queries
 remain separate. The [function contract](../proofs/README.md#sort-function-contract)
 adds a common word heap, scheduling arithmetic, register setup, stack
 restoration and a runtime call protocol. The [small-step interpreter](../proofs/README.md#from-physical-instructions-to-basic-blocks)
-executes physical words and proves block composition, the short return,
-all 16 histogram count loops, all eight prefix scans, all 16 stable scatter
-loops and the final reload and free sequence. [Count loop termination](../proofs/README.md#histogram-count-from-physical-words)
-includes physical instruction counts and the executable budget. The longer
-paths still require a successful per-input execution check. System library
-calls have assumed contracts.
+executes physical words. [The composed proof](../proofs/README.md#composing-all-42-loops)
+covers the two mask loops, 16 histogram counts, eight prefix scans and 16
+stable scatters. Starting at the initialized mask entry, it derives the
+schedule, follows allocation and reset calls under their contracts, and
+returns the model output in the source buffer at the final scatter exit.
+The short return and final reload and free sequence have separate proofs.
+For lengths of two or more, the full path from function entry to the caller
+still requires a successful per-input execution check.
 
 ## Measurements
 
@@ -322,3 +324,26 @@ between identical native builds illustrate timing noise.
 | Dense | 0.3069 | 0.3113 | 0.4641 |
 | Dense near u32 limit | 0.3130 | 0.3128 | 0.4489 |
 | Spaced by 400,003 | 0.4870 | 0.4918 | 0.4554 |
+
+### All 42 physical loops
+
+Both the original and relocated images passed the composed Lean theorem
+from initialized mask entry through final scatter. Each image passed 31
+mask replays, 96 single passes, 72 pass pairs and 24 complete schedules.
+The native regression passed 6,115 mesh comparisons. The O3 text section
+matched the previous library byte for byte. The additional certificate
+checks run offline.
+
+The [raw samples](benchmarks/physical-loops.json) measure the complete
+mesh predicate on 10,000 triangles after the proof jobs finished. Each cell
+is the median of nine timed calls in milliseconds, excluding warmup.
+
+| Vertex IDs | Native O3 | Previous | Rust |
+| --- | ---: | ---: | ---: |
+| Dense | 0.3027 | 0.3041 | 0.4203 |
+| Dense near u32 limit | 0.3055 | 0.3086 | 0.4088 |
+| Spaced by 400,003 | 0.4736 | 0.4747 | 0.4140 |
+
+The native implementation took less time on both dense fixtures. Rust
+took less time on the sparse fixture. Small timing differences between
+the identical native builds are consistent with measurement noise.

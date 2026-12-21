@@ -51,7 +51,7 @@ structure Cursor (r : Count.Route) (z : Target l) (m : Word) (s : S) : Prop wher
   live : s.trap = false
   base : s.get 21 = l.hist
   full : s.get 23 = m.toNat
-  low : s.get 26 = m.toNat % 2^32
+  low : r.data.any usesLow = true → s.get 26 = m.toNat % 2^32
   dst : s.get (dest r.stage) = z.dst
   tail : r.n = 1 → s.get 8 = l.len ∧ s.get 9 = l.src
   five : r.n = 5 → s.get 11 = (l.src+16)%M ∧ s.get 10 = (s.get 12+l.len)%M ∧ s.get 12 < M
@@ -61,7 +61,7 @@ theorem Cursor.config {r : Count.Route} {m : Word} {s : S} {z : Target l}
     (cur : Cursor r z m s) (width : r.n = 1 ∨ r.n = 3 ∨ r.n = 5) (len : r.n ≤ l.len)
     (xs : Buffer) (words : ∀ i, i < l.len → xs i < M) :
     Config z xs m r.stage r.n s.get := by
-  refine ⟨⟨len,words,cur.base,cur.full,cur.low,?_⟩,cur.dst,fun e => (cur.tail e).2,?_⟩
+  refine ⟨⟨len,words,cur.base,cur.full,?_⟩,cur.dst,fun e => (cur.tail e).2,?_⟩
   · intro a b
     have five : r.n = 5 := by omega
     have := l.bound
@@ -91,7 +91,7 @@ theorem advance (r : Count.Route) (z : Target l) (m : Word) (s u : S) (c : Curso
     unfold regs;split <;> simp [put,show i ≠ 12 by omega]
   have mid := (keep 21 (by decide)).trans c.base
   have full := (keep 23 (by decide)).trans c.full
-  have low := (keep 26 (by decide)).trans c.low
+  have low (e : r.data.any usesLow = true) := (keep 26 (by decide)).trans (c.low e)
   have dst := (keep (dest r.stage) (by unfold dest;omega)).trans c.dst
   have live := h.core.live
   have ptr := h.core.post
@@ -116,6 +116,7 @@ theorem advance (r : Count.Route) (z : Target l) (m : Word) (s u : S) (c : Curso
     all_goals
       constructor <;> simp [S.get,Bank.retrieve,Target.drop,Count.Layout.drop,hn,mid,full,low,
         live,ptr,Count.Route.exitPC,d31,d8,dst]
+      all_goals try (intro x hx he; exact low x hx he)
       all_goals split <;> first | rfl | omega
   · obtain ⟨a,b,d⟩ := c.three hn
     have x11 := reg 11 (by simp [scratch,hn]) (by decide)
@@ -129,7 +130,9 @@ theorem advance (r : Count.Route) (z : Target l) (m : Word) (s u : S) (c : Curso
     all_goals
       constructor <;> simp [S.get,Bank.retrieve,Target.drop,Count.Layout.drop,hn,mid,full,low,
         live,Count.Route.exitPC,d31,d9,dst,x11,x12,ptr,d]
+      all_goals try (intro x hx he; exact low x hx he)
       all_goals repeat' constructor
+      all_goals try (intro x hx he; exact low x hx he)
       all_goals first | omega | (congr 1;omega) |
         (split <;> first | rfl | omega)
   · obtain ⟨a,b,d⟩ := c.five hn
@@ -146,5 +149,6 @@ theorem advance (r : Count.Route) (z : Target l) (m : Word) (s u : S) (c : Curso
     all_goals
       constructor <;> simp [S.get,Bank.retrieve,Target.drop,Count.Layout.drop,hn,mid,full,low,
         live,Count.Route.exitPC,d31,d10,d11,dst,x12,d,diff.1]
+      all_goals try (intro x hx he; exact low x hx he)
       all_goals first | (congr 1; omega) | (split <;> first | rfl | omega)
 end A64.ISA.Scatter

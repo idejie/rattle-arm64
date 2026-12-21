@@ -41,9 +41,9 @@ def check(native, library):
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, LEAN_PATH=tmp)
 
-        def run(*args, data=''):
+        def run(*args, data='', timeout=300):
             proc = subprocess.run([lean, *args], cwd=root, env=env, text=True,
-                                  input=data, stdout=subprocess.PIPE, timeout=300)
+                                  input=data, stdout=subprocess.PIPE, timeout=timeout)
             if proc.returncode:
                 raise RuntimeError(proc.stdout or f'Lean exited with {proc.returncode}')
             return proc.stdout
@@ -57,7 +57,13 @@ def check(native, library):
                        'A64Budget', 'A64CountMem', 'A64CountStep', 'A64CountGroup',
                        'A64CountLoop', 'A64Count', 'A64Meter', 'A64CountBudget',
                        'A64ScatterMem', 'A64ScatterStep', 'A64ScatterGroup', 'A64ScatterLoop',
-                       'A64ScatterPass', 'A64Scatter', 'A64ScatterReplay'):
+                       'A64ScatterPass', 'A64Scatter', 'A64ScatterReplay',
+                       'A64MaskBlock', 'A64MaskLoop', 'A64MaskPass', 'A64Mask',
+                       'A64Handoff', 'A64Transfer', 'A64Dispatch', 'A64Route', 'A64Enter',
+                       'A64Batch', 'A64Store', 'A64Bypass', 'A64Pass', 'A64Reset',
+                       'A64Head', 'A64Launch', 'A64Chain', 'A64First', 'A64Select',
+                       'A64Alloc', 'A64Boot', 'A64Start', 'A64Connect', 'A64Pipeline',
+                       'A64Series', 'A64Loops', 'A64PassReplay'):
             run('-DwarningAsError=true', '-o', Path(tmp)/(module+'.olean'),
                 root/'proofs'/(module+'.lean'))
         audit = Path(tmp)/'Audit.lean'
@@ -81,8 +87,10 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
         proof = certificate(parts, ops, arm_steps.step_proofs(image, parts))
         linked.write_text(f'-- Mach-O SHA256 {digest}\n' + proof)
         output = run(audit) + run('-s65536', f'--root={tmp}', '-DwarningAsError=true', '-o',
-                                  Path(tmp)/'Linked.olean', linked)
+                                  Path(tmp)/'Linked.olean', linked, timeout=600)
         names += ('Linked.sorted', 'Linked.checked', 'Linked.function_result',
+                  'Linked.loops_result', 'Linked.pipeline', 'Linked.pair_result',
+                  'Linked.pass_result', 'Linked.passes_valid', 'Linked.mask_result',
                   'Linked.count_result', 'Linked.scatter_result', 'Linked.execution_bound',
                   'A64.ISA.scheduled_execution', 'A64.ISA.inspect_eq', 'A64.ISA.run_mono',
                   'Linked.scan_result', 'Linked.short_result', 'Linked.tail_result',
@@ -93,11 +101,17 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
                 raise ValueError(f'Unexpected proof dependencies for {name}: {output}')
         print(output, end='')
         sample = Path(tmp)/'Replay.lean'
-        sample.write_text('import Linked\nimport A64ScatterReplay\n'
+        sample.write_text('import Linked\nimport A64ScatterReplay\nimport A64PassReplay\n'
+                          '#eval A64.ISA.Mask.replay Linked.bare Linked.masks\n'
+                          '#eval A64.ISA.Pass.replay Linked.image Linked.passes Linked.bridges\n'
+                          '#eval A64.ISA.Pass.Loops.replay Linked.image Linked.loops\n'
                           '#eval A64.ISA.Scatter.replayAll Linked.image Linked.scatters\n'
                           + arm_steps.regression(image))
         actual = run('-s65536', sample)
-        if '32 stable scatter replays passed' not in actual or \
+        if '31 mask paths passed' not in actual or '96 composed pass paths passed' not in actual or \
+                '24 full loop schedules passed' not in actual or \
+                '72 inter-pass paths passed' not in actual or \
+                '32 stable scatter replays passed' not in actual or \
                 '64 scatter mutations' not in actual or 'PC execution and fault checks passed' not in actual:
             raise ValueError('missing raw execution checks')
         print(actual, end='')

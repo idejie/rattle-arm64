@@ -60,7 +60,7 @@ structure Cursor (r : Route) (l : Layout) (m : Word) (s : S) : Prop where
   live : s.trap = false
   base : s.get 21 = l.hist
   full : s.get 23 = m.toNat
-  low : s.get 26 = m.toNat % 2^32
+  low : r.data.any usesLow = true → s.get 26 = m.toNat % 2^32
   tail : r.n = 1 → s.get 8 = l.len ∧ s.get 9 = l.src
   bulk : r.n ≠ 1 → s.get 11 = (l.src+bias r.n)%M ∧
     s.get 10 = (s.get 12 + l.len)%M ∧ s.get 12 < M
@@ -69,7 +69,7 @@ theorem Cursor.setup {r : Route} {l : Layout} {m : Word} {s : S} (cur : Cursor r
     (width : r.n = 1 ∨ r.n = 5 ∨ r.n = 6) (len : r.n ≤ l.len)
     (xs : Buffer) (words : ∀ i, i < l.len → xs i < M) :
     Setup l xs m r.n s.get := by
-  refine ⟨len,words,cur.base,cur.full,cur.low,fun hn _ => ?_⟩
+  refine ⟨len,words,cur.base,cur.full,fun hn _ => ?_⟩
   have := l.bound
   rw [(cur.bulk hn).1,Nat.mod_eq_of_lt (by unfold bias; split <;> omega)]
 
@@ -86,7 +86,7 @@ theorem latch (r : Route) (l : Layout) (m : Word) (s u : S) (c : Cursor r l m s)
     Cursor r (l.drop r.n len) m (finish r u) ∧ (finish r u).ram = u.ram := by
   have mid := (h.keep 21 (by unfold scratch; omega) (by decide)).trans c.base
   have full := (h.keep 23 (by unfold scratch; omega) (by decide)).trans c.full
-  have low := (h.keep 26 (by unfold scratch; omega) (by decide)).trans c.low
+  have low (e : r.data.any usesLow = true) := (h.keep 26 (by unfold scratch; omega) (by decide)).trans (c.low e)
   have live := h.live
   have ptr := h.post
   have cap := l.bound
@@ -101,6 +101,7 @@ theorem latch (r : Route) (l : Layout) (m : Word) (s u : S) (c : Cursor r l m s)
     split <;> constructor <;> try rfl
     all_goals
       constructor <;> simp [S.get,Bank.retrieve,Layout.drop,hn,mid,full,low,live,ptr,Route.exitPC]
+      all_goals try (intro x hx he; exact low x hx he)
       all_goals split <;> first | rfl | omega
   · obtain ⟨a,b,d⟩ := c.bulk hn
     have x10 := (h.keep 10 (by simp [scratch,hn]) (by decide)).trans b
@@ -115,5 +116,6 @@ theorem latch (r : Route) (l : Layout) (m : Word) (s u : S) (c : Cursor r l m s)
     all_goals
       constructor <;> simp [S.get,Bank.retrieve,Layout.drop,hn,mid,full,low,live,Route.exitPC,
         x12,d,diff.1]
+      all_goals try (intro x hx he; exact low x hx he)
       all_goals first | (congr 1; omega) | (split <;> first | rfl | omega)
 end A64.ISA.Count

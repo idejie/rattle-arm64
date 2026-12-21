@@ -97,7 +97,7 @@ theorem result (img : Image) (e : Env) (r : Count.Route)
     dsimp only [sortBudget]
     exact Nat.lt_of_le_of_lt (Nat.mul_le_mul fit.2
       (show k ≤ 1+l.len+max 2048 (min l.len 65536) by omega)) (by omega)
-  obtain ⟨t,trace,pc,live,bins,out⟩ :=
+  obtain ⟨t,trace,pc,live,bins,out,_,_,_,_⟩ :=
     loop _ _ cert fit.1 z _ _ _ _ input cursor view safe bounded k size
   obtain ⟨hs,hr⟩ := trace.enough _ limit
   rw [scatter_eq _ _ _ _ (by omega) safe] at out

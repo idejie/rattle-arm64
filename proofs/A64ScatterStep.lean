@@ -47,12 +47,13 @@ abbrev StateAt (z : Target l) (xs : Buffer) (m : Word) (n : Nat)
 
 theorem config (c : Config z xs m stage n r) (b : Bank) (flag : Bool) :
     Setup (snapshot l b) xs m n (regs n l.src r flag) := by
-  refine ⟨c.enough,c.words,?_,?_,?_,?_⟩
-  all_goals unfold regs; split <;> simp [put,snapshot,c.base,c.full,c.low]
+  refine ⟨c.enough,c.words,?_,?_,?_⟩
+  all_goals unfold regs; split <;> simp [put,snapshot,c.base,c.full]
   all_goals exact c.pair
 
 theorem standard (c : Config z xs m stage n r) (h : StateAt z xs m n r done s f)
     (op : Ins) (ok : legal n op = true) (safe : access l.bins f op)
+    (lo : usesLow op = true → r 26 = m.toNat % 2^32)
     (fresh : post op = true → done = false) :
     StateAt z xs m n r (done || post op) (applyOp s (lower n op)) (stepData xs m f op) := by
   have tail (e : post op = true) : n = 1 := by
@@ -65,6 +66,7 @@ theorem standard (c : Config z xs m stage n r) (h : StateAt z xs m n r done s f)
     case hist store d i b => cases store <;> rfl
     case out => contradiction
   have hh := one (config c _ done) h.core op ok (by
+    intro e; unfold regs; split <;> simp [put,lo e]) (by
     intro e
     simp [pointer,snapshot,fresh e,c.tail (tail e)]) safe
   have res := unchanged h.out hh same
@@ -81,7 +83,8 @@ def validAccess (z : Target l) (f : Frame) (op : Ins) :=
 
 set_option maxHeartbeats 600000 in
 theorem transfer (c : Config z xs m stage n r) (h : StateAt z xs m n r done s f)
-    (op : Ins) (ok : allowed n done op = true) (safe : validAccess z f op) :
+    (op : Ins) (ok : allowed n done op = true) (safe : validAccess z f op)
+    (lo : usesLow op = true → r 26 = m.toNat % 2^32) :
     StateAt z xs m n r (done || moves op) (applyOp s (expand stage n op)) (stepData xs m f op) := by
   have a := h.core.pc ((s.pc+4)%M)
   have len := c.enough
@@ -113,7 +116,7 @@ theorem transfer (c : Config z xs m stage n r) (h : StateAt z xs m n r done s f)
       exact unchanged h.out ((a.reg d _ hd (c.words 0 (by omega))).reg e _ he (c.words 1 (by omega))) rfl
     · simp only [allowed,if_neg three] at ok
       simp only [expand,if_neg three]
-      exact standard c h (.pair d e i) ok safe.1 (by simp [post])
+      exact standard c h (.pair d e i) ok safe.1 lo (by simp [post])
   case read d i =>
     by_cases two : i = 2
     · subst i
@@ -126,8 +129,8 @@ theorem transfer (c : Config z xs m stage n r) (h : StateAt z xs m n r done s f)
       exact unchanged h.out (advance12 (a.reg d _ hd (c.words 2 (by omega))) (l.src+16+24)) rfl
     · simp only [allowed,if_neg two,Bool.and_eq_true] at ok
       simp only [moves,expand,if_neg two]
-      exact standard c h _ ok.1 safe.1 (by intro e;simpa [e] using ok.2)
+      exact standard c h _ ok.1 safe.1 lo (by intro e;simpa [e] using ok.2)
   all_goals
     simp [allowed,post] at ok
-    exact standard c h _ ok safe.1 (by simp [post])
+    exact standard c h _ ok safe.1 lo (by simp [post])
 end A64.ISA.Scatter

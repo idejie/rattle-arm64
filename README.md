@@ -103,10 +103,13 @@ proves equality with the radix model under a structured loop schedule and
 separate buffers. [Linked.function_result](proofs/README.md#sort-function-contract)
 extends the model to shared memory, stack restoration and allocation contracts.
 The [small-step proofs](proofs/README.md#from-physical-instructions-to-basic-blocks)
-cover the short return, final tail call and 40 of the 42 physical sorting
-loops. The 16 count, eight scan and [16 stable scatter loops](proofs/README.md#stable-scatter-from-physical-words)
-have exact instruction counts under their entry invariants. Whole-function
-agreement for longer inputs still depends on checking each execution.
+cover [all 42 physical sorting loops](proofs/README.md#composing-all-42-loops).
+For inputs of at least two keys, `Linked.loops_result` connects the initialized
+mask entry to the last scatter exit. It proves an exact step count and
+equality with the radix model in the original array, assuming successful
+allocation and valid memory spans. The short return and final tail call
+have separate proofs. Longer entry-to-return paths still require a
+per-input check.
 
 The table below describes the separate text MIR profile.
 

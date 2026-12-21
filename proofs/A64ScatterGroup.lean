@@ -53,6 +53,7 @@ theorem body {l : Count.Layout} {z : Target l} {xs : Buffer} {m : Word} {stage n
     {r : Buffer} (c : Config z xs m stage n r) (ops : List Ins) (s : S) (f : Frame)
     (done : Bool) (h : StateAt z xs m n r done s f) (ok : check n done ops = true)
     (safe : ∀ x ∈ accesses xs m ops f, safeAddr l.bins x)
+    (lo : ops.any usesLow = true → r 26 = m.toNat % 2^32)
     (writes : ∀ x ∈ stores xs m ops f, x.1 < z.len) :
     StateAt z xs m n r (decide (n = 1 ∨ n = 3))
       ((ops.map (expand stage n)).foldl applyOp s) (ops.foldl (stepData xs m) f) := by
@@ -68,7 +69,8 @@ theorem body {l : Count.Layout} {z : Target l} {xs : Buffer} {m : Word} {stage n
       cases op <;> simp [accesses,access,safeAddr,validAccess,stores] at safe writes ⊢
       all_goals first | exact ⟨safe,writes⟩ | exact ⟨safe.1,safe.2,writes⟩ |
         exact ⟨writes.1,safe,writes.2⟩
-    exact ih _ _ _ (transfer c h op ok.1 rest.1) ok.2 rest.2.1 rest.2.2
+    exact ih _ _ _ (transfer c h op ok.1 rest.1 (fun e => lo (by simp [e]))) ok.2 rest.2.1
+      (fun e => lo (by simp [e])) rest.2.2
 
 theorem independent (op : Ins) (stage n : Nat) (s : S) (a : Nat) :
     applyOp {s with pc := a} (expand stage n op) =

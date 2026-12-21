@@ -44,6 +44,7 @@ theorem body (l : Layout) (xs : Buffer) (m : Word) (n : Nat) (r : Buffer)
     (c : Setup l xs m n r) (ops : List Ins) (s : S) (f : Frame) (ptr : Nat)
     (h : Match l xs m n r ptr s f) (ok : ops.all (legal n) = true)
     (safe : ∀ x ∈ accesses xs m ops f, safeAddr l.bins x)
+    (lo : ops.any usesLow = true → r 26 = m.toNat % 2^32)
     (fresh : Bool) (start : fresh = true → ptr = l.src) (postok : postOk fresh ops = true) :
     Match l xs m n r (if ops.any post then l.src+8 else ptr)
       ((ops.map (lower n)).foldl applyOp s) (ops.foldl (stepData xs m) f) := by
@@ -57,8 +58,8 @@ theorem body (l : Layout) (xs : Buffer) (m : Word) (n : Nat) (r : Buffer)
       cases op <;> simp [accesses,access,safeAddr] at safe ⊢ <;> exact safe
     have first : post op = true → ptr = l.src := by
       intro e; exact start (by simpa [e] using postok.1)
-    have next := one c h op ok.1 first rest.1
-    have aux := ih _ _ _ next ok.2 rest.2 _ (by
+    have next := one c h op ok.1 (fun e => lo (by simp [e])) first rest.1
+    have aux := ih _ _ _ next ok.2 rest.2 (fun e => lo (by simp [e])) _ (by
       intro a; simp at a; simp [a.2,start a.1]) postok.2
     simp only [List.map_cons,List.foldl_cons,List.any_cons]
     by_cases b : post op = true <;> by_cases d : ops.any post = true <;> simpa only [b,d,

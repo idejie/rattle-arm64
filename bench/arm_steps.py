@@ -42,14 +42,83 @@ def ops(row, expected):
     return '['+', '.join(body)+']'
 
 
+def signed(value, bits):
+    sign = 1 << (bits-1)
+    return ((value & (2*sign-1)) ^ sign) - sign
+
+
+class Fragments:
+    """Read instruction ranges and resolve PC-relative branch immediates."""
+
+    def __init__(self, info):
+        self.start, self.words, self.stubs = info
+        self.end = self.start + 4*len(self.words)
+
+    def word(self, pc):
+        require(self.start <= pc < self.end and (pc-self.start)%4 == 0,
+                f'invalid instruction address {pc:#x}')
+        return self.words[(pc-self.start)//4]
+
+    def piece(self, begin, end, expected):
+        require(self.start <= begin <= end <= self.end, 'invalid fragment range')
+        code = [self.word(pc) for pc in range(begin, end, 4)]
+        return f'⟨{begin:#x}, {ops(code, f"({expected})")}⟩'
+
+    def target(self, pc):
+        return pc + 4*signed(self.word(pc) >> 5, 19)
+
+    def call_target(self, pc):
+        return pc + 4*signed(self.word(pc), 26)
+
+
+def mask_routes(info, parts):
+    """Use the recovered back edges and the intervening physical words."""
+    start, words, _ = info
+    bulk, tail = parts[4:6]
+    def piece(pc, body, name):
+        return f'⟨{pc:#x}, {ops(body, "Mask."+name)}⟩'
+    def loop(row, name):
+        return piece(row[0][0], [w for _, w in row[:-1]], name)
+    first = (bulk[-1][0]-start)//4+1
+    last = (tail[0][0]-start)//4
+    branch, = [i for i in range(first, last) if words[i] & 0xff00001f == 0x54000000]
+    fold = piece(start+4*first, words[first:branch], 'foldOps')
+    setup = piece(start+4*(branch+1), words[branch+1:last], 'tailOps')
+    return f"""
+def masks : Mask.Code :=
+  ⟨{loop(bulk,'neon')},
+   {fold},
+   {setup},
+   {loop(tail,'single')}⟩
+
+theorem masks_valid : masks.Valid bare := by
+  unfold Mask.Code.Valid Piece.Valid
+  repeat' first | apply And.intro | decide
+
+theorem mask_result (e : Env) (s : S) (xs ys : List Nat)
+    (k : Nat) (size : xs.length = k*8) (view : Mask.Span s (s.get 19) (xs++ys))
+    (live : s.trap = false) (pc : s.pc = if k = 0 then masks.fold.pc else masks.wide.pc)
+    (init : reduce (Mask.lanes s) = Radix.measure []) (ptr : s.get 9 = (s.get 19+32)%A64.M)
+    (len : s.get 10 = xs.length) (n : s.get 22 = xs.length+ys.length)
+    (off : s.get 8 = xs.length) :
+    ∃ t, steps (program image e) (masks.cost k ys.length) s = some t ∧ t.pc = masks.tail.next ∧
+      t.trap = false ∧ Mask.Frame s t ∧ Mask.acc t = Radix.measure (xs++ys) := by
+  have h := masks_valid
+  unfold Mask.Code.Valid Piece.Valid at h
+  simp only [block_ext bare (program image e) rfl] at h
+  exact Mask.result _ masks h s xs ys k size view live pc init ptr len n off
+
+#print axioms mask_result
+"""
+
+
 def scan_routes(info):
     start, code, _ = info
     routes = []
     for end, w in enumerate(code):
         if w & 0xff00001f != 0x54000001:
             continue
-        imm = (w >> 5) & 0x7ffff
-        begin = end + imm - 0x80000
+        begin = end + signed(w >> 5, 19)
         if not 0 <= begin < end:
             continue
         body = code[begin:end]
@@ -88,8 +157,7 @@ def short_route(info):
     start, code, _ = info
     split = next(i for i, w in enumerate(code) if w & 0xff00001f == 0x54000002)
     ret = code.index(0xd65f03c0, split+1)
-    imm = (code[split] >> 5) & 0x7ffff
-    target = start+4*(split+(imm if imm < 0x40000 else imm-0x80000))
+    target = Fragments(info).target(start+4*split)
 
     first, last = ops(code[:split], 'saveOps'), ops(code[split+1:ret], 'restoreOps')
     after = len(code) - code[::-1].index(0xaa1403e0)
@@ -222,8 +290,230 @@ theorem scatter_result (r : Count.Route) (linked : r ∈ scatters) (e : Env)
 """
 
 
+def pass_routes(info, parts):
+    """Bind each internal transition to the adjacent physical loop witnesses."""
+    image = Fragments(info)
+    piece = image.piece
+
+    def branch(begin, end, cc):
+        pc, = [a for a in range(begin, end, 4)
+               if image.word(a) & 0xff00001f == 0x54000000+cc]
+        return pc
+
+    def split(first, second, width, stage):
+        begin, end = first[-1][0]+4, second[0][0]
+        pc = branch(begin, end, 0)
+        check = piece(begin, pc, f'Pass.testOps {width}')
+        address = piece(pc+4, end, f'Pass.address {width} {stage}')
+        skip = image.target(pc)
+        return f'⟨{check}, {address}, {skip:#x}⟩'
+
+    rows = []
+    for i in range(8):
+        a, b, c, d, e = parts[6+5*i:11+5*i]
+        n, m = f'physical{i}_bulk.n', f'store{i}_bulk.n'
+        init = piece(b[-1][0]+4, c[0][0], f'Pass.reset scans[{i}].dense')
+        begin, end = c[-1][0]+4, d[0][0]
+        pc = branch(begin, end, 3)
+        skip = image.target(pc)
+        short = piece(skip, branch(skip, e[0][0], 0), f'Pass.cmpOps {m}')
+        dispatch = piece(begin, pc, f'Pass.dispatch {m} {i}')
+        enter = piece(pc+4, end, f'Pass.enter {m} {i}')
+        rows.append(f"""
+def pass{i} : Pass.Route :=
+  ⟨physical{i}_bulk, physical{i}_tail, {split(a,b,n,i)},
+   ⟨{init}, scans[{i}]⟩, ⟨{dispatch}, {enter}, {skip:#x}⟩,
+   store{i}_bulk, store{i}_tail, {split(d,e,m,i)}, {short}⟩
+
+theorem pass{i}_valid : pass{i}.Valid bare := by
+  refine ⟨physical{i}_bulk_ok, physical{i}_tail_ok, ?_, by decide, ?_, by decide, ?_,
+    store{i}_bulk_ok, store{i}_tail_ok, ?_, by decide, by decide, by decide, ?_, by decide,
+    by decide, by decide, by decide⟩
+  all_goals
+    simp only [Pass.Split.Valid,Pass.Link.Valid,Pass.Dispatch.Valid,ScanRoute.Valid,Piece.Valid]
+    repeat' first | apply And.intro | decide
+""")
+    cases = '|'.join(['h']*8)
+    branches = '\n'.join(f'  · exact pass{i}_valid' for i in range(8))
+    return ''.join(rows) + f"""
+def passes : List Pass.Route := [{', '.join(f'pass{i}' for i in range(8))}]
+theorem passes_valid (e : Env) (r : Pass.Route) (linked : r ∈ passes) :
+    r.Valid (program image e) := by
+  apply Pass.transport (p := bare) (q := program image e) rfl
+  simp only [passes,List.mem_cons,List.not_mem_nil,or_false] at linked
+  rcases linked with {cases} <;> subst r
+{branches}
+
+theorem pass_result (e : Env) (r : Pass.Route) (linked : r ∈ passes)
+    {{l : Count.Layout}} (z : Scatter.Target l) (m : BitVec 64) (xs : List Nat)
+    (s : S) (k : Nat) (pre : Pass.Entry r z m xs s k) :
+    let d := digit r.store.stage m
+    ∃ t, steps (program image e) (r.cost k l.bins l.len) s = some t ∧
+      t.pc = r.endPC l.len ∧ t.trap = false ∧ Pass.High s t ∧
+      Scatter.Final z d xs [] xs (Pass.initialBuf z d xs) t :=
+  Pass.result _ r (passes_valid e r linked) z m xs s k pre
+
+#print axioms pass_result
+#print axioms passes_valid
+"""
+
+
+def bridge_routes(info, parts):
+    """Extract the six bzero calls and the dispatches they return to."""
+    image = Fragments(info)
+    piece = image.piece
+
+    rows, names = [], []
+    for i in range(7):
+        prev, count, tail = parts[10+5*i:13+5*i]
+        first, end = prev[-1][0]+4, count[0][0]
+        calls = [a for a in range(first, end, 4) if image.word(a) >> 26 == 37 and
+                 image.call_target(a) == image.stubs[2]]
+        if not calls:
+            continue
+        call, = calls
+        cond, = [a for a in range(call+4, end, 4) if image.word(a) & 0xff00001f == 0x54000003]
+        skip = image.target(cond)
+        branch, = [a for a in range(skip, tail[0][0], 4) if image.word(a) & 0xff00001f == 0x54000000]
+        width = f'pass{i+1}.count.n'
+        reset = piece(first, call, f'Pass.resetOps pass{i}.link.scan.dense')
+        choose = piece(call+4, cond, f'Pass.countOps {width} {i+1}')
+        setup = piece(cond+4, end, f'Pass.startOps {width} {i+1}')
+        test = piece(skip, branch, f'Pass.cmpOps {width}')
+        rows.append(f"""
+def bridge{i} : Pass.Bridge := ⟨{reset}, ⟨{choose}, {setup}, {test}⟩⟩
+theorem bridge{i}_valid : bridge{i}.Valid image pass{i} pass{i+1} := by
+  simp only [Pass.Bridge.Valid,Pass.ClearCode,Pass.Head.Valid,Pass.Head.Body,Piece.Valid]
+  repeat' first | apply And.intro | decide
+""")
+        names.append((f'pass{i}', f'pass{i+1}', f'bridge{i}'))
+    require(len(names) == 6, 'expected six inter-pass histogram resets')
+    table = ', '.join(f'({a},{b},{c})' for a, b, c in names)
+    branches = '\n'.join(f'  · exact ⟨{a}_valid,{b}_valid,{c}_valid⟩' for a, b, c in names)
+    return ''.join(rows) + f"""
+def bridges : List (Pass.Route × Pass.Route × Pass.Bridge) := [{table}]
+
+theorem bridges_valid (r next : Pass.Route) (b : Pass.Bridge) (h : (r,next,b) ∈ bridges) :
+    r.Valid bare ∧ next.Valid bare ∧ b.Valid image r next := by
+  simp only [bridges,List.mem_cons,List.not_mem_nil,or_false,Prod.mk.injEq] at h
+  rcases h with {'|'.join(['⟨rfl,rfl,rfl⟩']*len(names))}
+{branches}
+
+theorem pair_result (e : Env) (r next : Pass.Route) (b : Pass.Bridge)
+    (linked : (r,next,b) ∈ bridges) {{l : Count.Layout}} (z : Scatter.Target l)
+    (m : BitVec 64) (xs : List Nat) (s : S) (k : Nat)
+    (pre : Pass.Entry r z m xs s k) (maxBins : l.bins ≤ 65536)
+    (fits : ∀ x ∈ xs, digit next.count.stage m x < l.bins) :
+    let ys := Pass.values z (digit r.store.stage m) xs
+    let d := digit next.store.stage m
+    let j := l.len/next.count.n
+    ∃ u t, steps (program image e) (r.cost k l.bins l.len+b.cost next l.len) s = some u ∧
+      Pass.Entry next (Pass.flip z u.ram pre.same) m ys u j ∧
+      steps (program image e) (r.cost k l.bins l.len+b.cost next l.len+next.cost j l.bins l.len)
+        s = some t ∧ t.pc = next.endPC l.len ∧ t.trap = false ∧ Pass.SafeRegs s t ∧
+      Scatter.Final (Pass.flip z u.ram pre.same) d ys [] ys
+        (Pass.initialBuf (Pass.flip z u.ram pre.same) d ys) t := by
+  obtain ⟨v,w,cert⟩ := bridges_valid r next b linked
+  exact Pass.pair_result image e r next b
+    (Pass.transport (p := bare) (q := program image e) rfl _ v)
+    (Pass.transport (p := bare) (q := program image e) rfl _ w) cert z m xs s k pre maxBins fits
+
+#print axioms pair_result
+"""
+
+
+def boot_routes(info, parts):
+    """Recover the allocation paths from the mask fallthrough and call sites."""
+    image = Fragments(info)
+    piece = image.piece
+
+    def find(pc, test):
+        return next(a for a in range(pc, image.end, 4) if test(image.word(a)))
+
+    def call(pc, name):
+        bl = find(pc, lambda w: w >> 26 == 37)
+        cbz = find(bl+4, lambda w: w >> 24 == 0xb4)
+        return f"⟨{piece(pc,bl,name)}, {piece(bl+4,cbz,'[]')}, {image.target(cbz):#x}⟩", cbz+4
+
+    tmp, select = call(parts[5][-1][0]+4, 'Pass.tmpOps')
+    cond = find(select, lambda w: w & 0xff00001f == 0x54000003)
+    choose = piece(select, cond, 'Pass.maskOps ++ Pass.chooseOps')
+    setups = []
+    for mode, stage, pc, reg in [('false', 0, cond+4, 23), ('true', 6, image.target(cond), 24)]:
+        alloc, after = call(pc, f'Pass.histOps {mode}')
+        pred = find(after, lambda w: w & 0xfffffc00 == 0xd1000400)
+        fix = piece(after, pred+4, f'Pass.fixOps {mode}')
+        branch = find(pred+4, lambda w: w & 0xff00001f == 0x54000003)
+        skip = image.target(branch)
+        cmp = find(skip, lambda w: w & 0xff00001f == 0x54000000)
+        head = piece(pred+4, branch, f'Pass.firstOps {reg}')
+        enter = piece(branch+4, parts[6+5*stage][0][0], f'Pass.startOps 6 {stage}')
+        test = piece(skip, cmp, 'Pass.cmpOps 6')
+        setups.append(f'⟨{alloc},{fix},⟨{head},{enter},{test}⟩⟩')
+    return f"""
+def boot : Pass.Boot := ⟨{tmp}, {choose},
+  {setups[0]},
+  {setups[1]}⟩
+
+theorem boot_valid : boot.Valid image masks pass0 pass6 := by
+  simp only [Pass.Boot.Valid,Pass.Init.Valid,Pass.CallSite.Valid,Pass.Head.Body,Piece.Valid]
+  repeat' first | apply And.intro | decide
+
+theorem pipeline (e : Env) {{l : Count.Layout}} (z : Scatter.Target l)
+    (xs : List Nat) (s : S) (pre : Pass.InputState z e xs s) (init : Pass.MaskEntry masks xs s) :
+    let r := Pass.pickRoute pass0 pass6 xs
+    ∃ u, steps (program image e) (Pass.maskCost masks xs.length +
+      boot.cost (Radix.dense xs) r l.len) s = some u ∧
+      Pass.Entry r z (Pass.active xs) xs u (l.len/r.count.n) := by
+  have h := masks_valid
+  unfold Mask.Code.Valid Piece.Valid at h
+  simp only [block_ext bare (program image e) rfl] at h
+  exact Pass.pipeline image e boot masks pass0 pass6 boot_valid
+    (Pass.transport (p := bare) (q := program image e) rfl _ pass0_valid)
+    (Pass.transport (p := bare) (q := program image e) rfl _ pass6_valid) h z xs s pre init
+
+#print axioms pipeline
+"""
+
+
+def loop_schedule():
+    return """
+def loops : Pass.Loops :=
+  ⟨masks,boot,pass0,pass6,
+   [(bridge0,pass1),(bridge1,pass2),(bridge2,pass3),(bridge3,pass4),(bridge4,pass5)],
+   [(bridge6,pass7)]⟩
+
+theorem loops_valid (e : Env) : loops.Valid image e := by
+  have mc := masks_valid
+  unfold Mask.Code.Valid Piece.Valid at mc
+  simp only [block_ext bare (program image e) rfl] at mc
+  have lift := Pass.transport (p := bare) (q := program image e) rfl
+  refine ⟨mc,boot_valid,?_,rfl,?_,rfl⟩
+  · simp only [loops,Pass.Sequence]
+    exact ⟨lift _ pass0_valid,rfl,rfl,bridge0_valid,
+      lift _ pass1_valid,rfl,rfl,bridge1_valid,
+      lift _ pass2_valid,rfl,rfl,bridge2_valid,
+      lift _ pass3_valid,rfl,rfl,bridge3_valid,
+      lift _ pass4_valid,rfl,rfl,bridge4_valid,
+      lift _ pass5_valid,rfl,rfl⟩
+  · simp only [loops,Pass.Sequence]
+    exact ⟨lift _ pass6_valid,rfl,rfl,bridge6_valid,lift _ pass7_valid,rfl,rfl⟩
+
+theorem loops_result (e : Env) {l : Count.Layout} (z : Scatter.Target l)
+    (xs : List Nat) (s : S) (pre : Pass.InputState z e xs s) (init : Pass.MaskEntry masks xs s)
+    (large : 2 ≤ xs.length) (scratch : Nat → Radix.Buffer) :
+    ∃ t, steps (program image e) (loops.steps xs) s = some t ∧ t.pc = loops.exit xs ∧
+      t.trap = false ∧ array t.read l.src l.len = Radix.runtimeSort xs scratch :=
+  Pass.loops_result image e loops (loops_valid e) z xs s pre init large scratch
+
+#print axioms loops_result
+"""
+
+
 def step_proofs(info, parts):
-    routes = short_route(info) + scan_routes(info) + count_routes(parts) + scatter_routes(parts)
+    routes = short_route(info) + mask_routes(info, parts) + scan_routes(info) + count_routes(parts) + scatter_routes(parts)
+    routes += pass_routes(info, parts) + bridge_routes(info, parts) + boot_routes(info, parts)
+    routes += loop_schedule()
     return declaration(info) + routes + """
 theorem short_result (s : S)
     (start : s.pc = image.start) (live : s.trap = false) (short : s.get 1 < 2)

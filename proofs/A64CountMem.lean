@@ -53,7 +53,6 @@ structure Setup (l : Layout) (xs : Buffer) (mask : Word) (n : Nat) (init : Buffe
   words : ∀ i, i < l.len → xs i < M
   base : init 21 = l.hist
   full : init 23 = mask.toNat
-  low : init 26 = mask.toNat % 2^32
   pair : n ≠ 1 → n ≠ 3 → init 11 = l.src + bias n
 
 variable {l : Layout} {xs : Buffer} {m : Word} {n : Nat} {r : Buffer}

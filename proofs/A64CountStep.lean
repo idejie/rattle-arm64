@@ -61,8 +61,13 @@ def access (bins : Nat) (f : Frame) : Ins → Prop
   | _ => True
 
 set_option maxHeartbeats 900000 in
+def usesLow : Ins → Bool
+  | .mask _ _ true => true
+  | _ => false
+
 theorem one (c : Setup l xs m n r) (h : Match l xs m n r p s f)
     (op : Ins) (ok : legal n op = true)
+    (lo : usesLow op = true → r 26 = m.toNat % 2^32)
     (ptr : post op = true → p = l.src) (safe : access l.bins f op) :
     Match l xs m n r (if post op then l.src+8 else p)
       (applyOp s (lower n op)) (stepData xs m f op) := by
@@ -114,7 +119,7 @@ theorem one (c : Setup l xs m n r) (h : Match l xs m n r p s f)
     have mask : s.get (if low then 26 else 23) = (if low then m.toNat % 2^32 else m.toNat) := by
       cases low
       · exact (h.keep 23 (by unfold scratch; omega) (by decide)).trans c.full
-      · exact (h.keep 26 (by unfold scratch; omega) (by decide)).trans c.low
+      · exact (h.keep 26 (by unfold scratch; omega) (by decide)).trans (lo rfl)
     have small := Nat.lt_of_le_of_lt (Nat.and_le_left (m := if low then m.toNat % 2^32 else m.toNat)) (h.small b hb)
     rw [mask_eq _ _ (h.small b hb)] at small
     simp only [lower,post,applyOp,stepData,if_false,h.regs b hb,mask,mask_eq _ _ (h.small b hb)]

@@ -123,7 +123,7 @@ theorem execution (p : Program) (r : Route) (cert : r.Valid p)
     have width := cert.2.1
     rw [Nat.mul_succ] at size
     have len : r.n ≤ l.len := by omega
-    obtain ⟨u,path,cur,small,v⟩ := group p r cert l m xs b s input cursor view len bounded
+    obtain ⟨u,path,cur,small,_,v⟩ := group p r cert l m xs b s input cursor view len bounded
     have rest : Input r (l.drop r.n len) m (xs.drop r.n) :=
       ⟨by simp [Layout.drop,input.size],fun x hx => input.words x (List.mem_of_mem_drop hx),
         fun x hx => input.fits x (List.mem_of_mem_drop hx)⟩
@@ -157,10 +157,10 @@ theorem budget_result (img : Image) (e : Env) (r : Route)
       (show k ≤ 1+l.len+max 2048 (min l.len 65536) by omega)) (by omega)
   obtain ⟨u,trace⟩ := execution _ _ cert fit.1 _ _ _ (h,fun _ => 0) _ input cursor view bounded k size
   obtain ⟨hs,hr⟩ := trace.enough _ limit
-  obtain ⟨t,ht,rest⟩ := result _ _ cert _ _ _ _ _ input cursor view bounded k size safe
+  obtain ⟨t,ht,pc,live,bins,_,_,_,frame⟩ := result _ _ cert _ _ _ _ _ input cursor view bounded k size safe
   rw [hs] at ht
   cases ht
-  exact ⟨limit,u,hr,hs,rest⟩
+  exact ⟨limit,u,hr,hs,pc,live,bins,frame⟩
 
 end Count
 end A64.ISA

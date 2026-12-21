@@ -148,6 +148,8 @@ An unknown word in the image cannot execute as a runtime call.
 | Linked theorem | What Lean establishes | Required evidence |
 | --- | --- | --- |
 | [short_result](A64Return.lean) | Entry through stack spills, length test, reloads and RET preserves all general registers, SP, calls and the input array | Length below two, live entry, bounded registers, valid disjoint stack and array |
+| [mask_result](A64Mask.lean) | NEON reduction, horizontal fold and optional scalar tail compute the OR and AND masks | Initialized vector cursor and valid source |
+| [loops_result](A64Loops.lean) | The chosen two or six passes produce the radix result in the source array after an exact number of steps | Initialized mask entry, at least two keys, valid separated buffers and successful allocation contracts |
 | [count_result](A64CountBudget.lean) | All 16 bulk and tail loops terminate at the fall-through PC, increment the histogram and preserve memory outside it | Live cursor, complete groups, disjoint valid word spans, bounded keys, digits and counters |
 | [scatter_result](A64Scatter.lean) | Each physical scatter loop terminates, writes in bounds, preserves the order of equal digits and leaves all words outside the histogram and destination intact | Valid disjoint aligned spans, a bounded register state, complete groups and a consistent partial pass |
 | [execution_bound](A64Budget.lean) | Every successful dynamic-budget run has a single-step witness of at most 64 times the number of available transitions | A successful run, including an observable trap |
@@ -183,8 +185,8 @@ condition follows from 64-bit subtraction and comparison. The
 width `w`, input length `w*k` and physical loop length `L` including the
 back edge, the result is reached after exactly `k*L` single steps. For
 zero groups the cursor starts at the exit. The initial histogram plus
-the digit counts must fit in a word. Proving that the dispatcher establishes
-the cursor for both loops remains a separate obligation.
+the digit counts must fit in a word. [The dispatcher](A64Launch.lean) and
+[the pass proof](A64Pass.lean) establish the bulk and scalar entries.
 
 ### Stable scatter from physical words
 
@@ -221,8 +223,8 @@ The entire eight-byte slot fits in the destination. The proof also gives
 the final cursor of each bucket, exact contents of the destination including
 untouched slots, and a frame property for the rest of word memory. It derives
 successful execution and the exact number of steps from the entry invariant.
-The dispatch code still needs to establish these entry states and connect
-the bulk exit to the tail entry.
+[The scatter dispatch](A64Dispatch.lean) and [store proof](A64Store.lean)
+connect these states, including the paths that skip a loop.
 
 [The replay suite](A64ScatterReplay.lean) runs two cases per loop, with
 all keys in one bucket or split across buckets. Distinct descending tags
@@ -230,6 +232,58 @@ make tie order observable. It checks the source, destination, histogram,
 guards, trap state and exit PC. The suite changes the value, base and index
 registers of the first output store in each loop and executes each changed
 body. It also shifts each back edge and checks the physical block witness.
+
+### Composing all 42 loops
+
+The image contains two alternative schedules. The total counts distinct
+physical back edges across both schedules. A single run follows one schedule
+and can skip bulk or remainder loops.
+
+| Loop family | Shared | Six sparse passes | Two dense passes | Total |
+| --- | ---: | ---: | ---: | ---: |
+| NEON and scalar mask reduction | 2 | 0 | 0 | 2 |
+| Histogram count | 0 | 12 | 4 | 16 |
+| Exclusive prefix scan | 0 | 6 | 2 | 8 |
+| Stable scatter | 0 | 12 | 4 | 16 |
+| **Total** | **2** | **30** | **10** | **42** |
+
+The [mask induction](A64MaskPass.lean) consumes eight keys per vector
+iteration. [The horizontal fold](A64Mask.lean) combines the lanes and tests
+whether any keys remain. The scalar loop consumes one key per iteration.
+Short inputs enter scalar setup directly. Both paths establish the same
+OR and AND masks without changing the source memory.
+
+[The pipeline](A64Pipeline.lean) follows the temporary allocation, mask
+comparison, histogram allocation and first count dispatch. [Each pass](A64Pass.lean)
+feeds the counts into the scan and the exclusive offsets into stable scatter.
+[The bridge](A64Chain.lean) follows the reset call, swaps the roles of the
+buffers and establishes the next count entry. [Induction on the remaining
+passes](A64Series.lean) carries the live registers and memory across those
+boundaries. Both schedules have even length, so the final output occupies
+the original source array.
+
+The linked instance of [loops_result](A64Loops.lean) assumes the following.
+
+- [InputState](A64Start.lean) supplies at least one key, a live machine,
+  x19 and x22 holding the source and length, bounded 64-bit keys, and
+  nonzero runtime addresses matching disjoint, aligned, nonwrapping spans.
+  The histogram size must match the chosen schedule. The linked theorem
+  further requires at least two keys.
+- [MaskEntry](A64Pipeline.lean) supplies the starting PC and x8 offset.
+  For fewer than eight keys it requires the empty scalar accumulators.
+  Otherwise it requires the reduced vector seeds, x9 pointer and x10 counter.
+
+Under those hypotheses Lean derives successful execution after exactly
+`loops.steps xs` modeled steps, including padding and atomic runtime steps.
+At `loops.exit xs` the trap flag is clear and the source array equals
+`Radix.runtimeSort xs scratch` for any model scratch buffer. The theorem
+does not assume a successful interpreter run. Its endpoint precedes cleanup.
+
+[Instruction replays](A64PassReplay.lean) independently check 31 mask paths,
+96 individual passes, 72 adjacent pass pairs and 24 complete schedules per
+image. The last group includes both schedule choices at each of 12 lengths.
+It checks the predicted exit PC, trap flag, guard words and a merge-sort
+reference after exactly the predicted number of steps.
 
 ### Execution limits and diagnostics
 
@@ -314,7 +368,11 @@ for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Schedule A64Gr
     A64Step A64Blocks A64Run A64Short A64Return A64Validate A64Tail A64Prefix \
     A64Budget A64CountMem A64CountStep A64CountGroup A64CountLoop A64Count \
     A64Meter A64CountBudget A64ScatterMem A64ScatterStep A64ScatterGroup \
-    A64ScatterLoop A64ScatterPass A64Scatter A64ScatterReplay; do
+    A64ScatterLoop A64ScatterPass A64Scatter A64ScatterReplay \
+    A64MaskBlock A64MaskLoop A64MaskPass A64Mask A64Handoff A64Transfer \
+    A64Dispatch A64Route A64Enter A64Batch A64Store A64Bypass A64Pass \
+    A64Reset A64Head A64Launch A64Chain A64First A64Select A64Alloc \
+    A64Boot A64Start A64Connect A64Pipeline A64Series A64Loops A64PassReplay; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
 lean -s65536 -DwarningAsError=true build/mir/native3.dylib.lean
@@ -327,11 +385,10 @@ The two outputs should be true and false, respectively.
 
 The decoder, machine operations and translation of the mesh predicate are
 handwritten. Python and otool recover control flow, resolve symbols and
-associate the trace fragments with their roles. For lengths of two or more, a universal
-entry-to-return theorem still requires proving that the machine reaches each
-loop with the right live registers, flags and memory. The remaining steps
-include mask reduction, schedule selection, transitions
-between passes and preservation of the saved frame across runtime calls.
+associate the trace fragments with their roles. For lengths of two or more,
+a universal entry-to-return theorem still needs to establish the initialized
+mask state from the prologue, preserve the saved frame through the composed
+schedule and connect the last scatter to cleanup and the caller.
 The two conditional theorems do not establish that their execution checks
 succeed for every valid input.
 
