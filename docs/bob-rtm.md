@@ -401,3 +401,26 @@ of nine samples in milliseconds. All 6,115 mesh comparisons passed.
 Native O3 and the previous build had identical text sections. The small
 timing differences between those builds reflect run variation. Sparse IDs
 remain the slowest case relative to Rust.
+
+### Vertex scan and edge construction
+
+The [prefix proof](../proofs/README.md#range-checks-and-edge-construction)
+passed on both the original and relocated images, together with 52 prefix
+replays, 61 rejected instruction mutations and 19 model comparisons per
+image. The 630 native sort ABI checks and all 6,115 mesh comparisons passed.
+Injecting a failed edge allocation produced SIGTRAP on valid and empty
+inputs. Out-of-range vertices in each of six positions bypassed allocation.
+
+The [raw samples](benchmarks/mesh-prefix.json) cover 10,000 triangles after
+both certificate jobs finished. Values are median milliseconds over nine
+samples of the complete predicate. Native O3 has the same machine code
+as the previous build. Proof checking runs offline.
+
+| Vertex IDs | Native O3 | Previous | Rust |
+| --- | ---: | ---: | ---: |
+| Dense | 0.3120 | 0.3048 | 0.4166 |
+| Dense near u32 limit | 0.3087 | 0.3081 | 0.4306 |
+| Spaced by 400,003 | 0.4808 | 0.4766 | 0.4251 |
+
+Rust remains faster for the sparse fixture. These measurements cover the
+three fixtures above and do not predict performance on arbitrary meshes.
