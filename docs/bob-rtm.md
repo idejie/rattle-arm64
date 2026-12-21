@@ -97,23 +97,47 @@ histogram. The memory footprint has not been benchmarked.
 
 ## Checks and remaining proof obligations
 
-The [ARM64 checker](../bench/rtm_arm_check.py) uses the actual optimized entry's
-disassembly. It fails closed on unreviewed text or code layout. With the Z3 environment
-from [the edge experiment](bob-edges.md), run
+Use the Z3 environment from [the edge experiment](bob-edges.md). With the
+upstream theorem and sample meshes in place, the following command builds the
+optimized library, checks it and then inspects the meshes.
 
 ```sh
-build/smt/bin/python bench/rtm_arm_check.py build/mir/native3.dylib
-build/smt/bin/python bench/bob_native_proof.py
+build/smt/bin/python bench/bob_native.py --check-arm --theorem build/mir/kernel.theorem \
+    --inspect build/mesh/part.obj build/mesh/gear.obj
 ```
 
-The 21 instruction queries include 20 local transition checks and one wrong-rotation
-control. They cover input guards, vertex range checks, edge stores, adjacent duplicates,
-reverse lookup and return values. The separate mathematical queries cover offsets,
-scatter bounds, stable radix ordering and binary search. These checks trust otool,
-the handwritten instruction model, loop cut points, the ABI and memory assumptions.
-They assume an ordered permutation at the machine-level sort call. They do not verify
-the entire sort machine code, allocator, compiler transformation, or a composed
-proof across every loop and execution path. There is no end-to-end machine-code verdict.
+The check runs before any benchmark calls. It exits with an error if a proof
+query is inconclusive, a negative control fails to produce a counterexample,
+or the linked text differs from the reviewed machine code. Other Clang versions
+may generate a different layout that requires a new review.
+
+| Checker | Positive checks | Negative controls |
+| --- | ---: | ---: |
+| [Closure transitions](../bench/rtm_arm_check.py) | 20 | 1 |
+| [Sort loop bodies](../bench/rtm_sort_check.py) | 42 | 4 |
+| [Arithmetic and invariants](../bench/bob_native_proof.py) | 34 | 4 |
+
+The closure checker covers guards, range checks, edge stores, adjacent duplicates,
+reverse lookup and return values. The sort checker reads the linked disassembly
+and checks two mask reduction loops and five loops per radix pass. Six sparse
+passes and two dense passes each have a bulk count, a tail count, an exclusive
+prefix scan, a bulk scatter and a tail scatter.
+
+For the NEON reduction the checker models eight input keys and arbitrary prior
+accumulators. For the radix bodies it compares the reads and writes in each
+buffer with a scalar pass, including repeated writes to the same bucket.
+It also checks pointer advances and back edges. Negative controls change the
+lane rotation, digit mask, prefix stride and scatter increment.
+
+The mathematical checks address count partitions, prefix sums, cursor updates,
+slot coverage, disjoint intervals, stable order, group bounds, key ordering and
+binary search. They assume consistent frequencies and an initial histogram.
+The transition checks assume live registers at each loop entry, disjoint buffers,
+valid storage and the reviewed Darwin ABI. They trust otool, Z3 and the handwritten
+models. The closure checker still assumes an ordered permutation at the sort call.
+The proofs have yet to connect the transitions through the surrounding branches,
+allocation, clearing, machine remainder calculations and all loop invariants.
+There is no composed end-to-end ARM64 verdict.
 
 ## Measurements
 
@@ -147,3 +171,8 @@ previous for the prior fixed backend, arm3 for the callback adapter and rust for
 the reference. The optimized ARM64 text matched the prior backend byte for byte.
 The medians vary across runs. Sparse IDs remain slower than Rust. The earlier
 [C++ comparison](benchmarks/bob-rtm.json) used a different baseline.
+
+The [repeat with --check-arm](benchmarks/checked-sort.json) used the same baseline
+and excluded verification time from the runtime measurements. Median native times
+were 0.294, 0.319 and 0.483 ms respectively. The linked text still matched the
+previous backend. The nine-run samples describe this machine and workload only.

@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 import bob_mesh as mesh
 
@@ -61,12 +62,20 @@ if __name__ == '__main__':
     parser.add_argument('--bob', type=Path, default=root.parent/'bob')
     parser.add_argument('--theorem', type=Path)
     parser.add_argument('--previous', type=Path, help='Optional prior local library for comparison')
+    parser.add_argument('--check-arm', action='store_true',
+                        help='Require closure and radix transition checks plus arithmetic obligations')
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('obj', nargs='*', type=Path)
     args = parser.parse_args()
+    if args.check_arm and not args.theorem:
+        parser.error('--check-arm requires --theorem')
     out.mkdir(parents=True, exist_ok=True)
     digest = check_sources(args.bob)
     fast = compile_entry(args.bob, '3', digest, args.theorem)
+    if args.check_arm:
+        for script in ('rtm_arm_check.py', 'rtm_sort_check.py', 'bob_native_proof.py'):
+            inputs = [] if script == 'bob_native_proof.py' else [out/'native3.dylib']
+            subprocess.run([sys.executable, root/'bench'/script, *inputs], check=True)
     if args.inspect:
         if not args.obj:
             parser.error('Please specify at least one OBJ file')

@@ -1,11 +1,15 @@
 """Independent arithmetic obligations for the ARM64 slice and sorting runtime."""
-from z3 import And, LShR, BitVecs, Concat, Extract, Ints, Not, Or, Solver, ULT, ULE, sat, unsat
+from z3 import (And, Array, BitVecs, Concat, Extract, If, Implies, Int, Ints, IntSort,
+                LShR, Not, Or, Solver, Store, ULT, ULE, sat, unsat)
 
 
 def prove(name, hypotheses, conclusion, expected=unsat):
     solver = Solver()
     solver.set(timeout=10000)
-    solver.add(*hypotheses, Not(conclusion))
+    solver.add(*hypotheses)
+    if solver.check() != sat:
+        raise AssertionError(f'{name}: infeasible or inconclusive hypotheses')
+    solver.add(Not(conclusion))
     result = solver.check()
     print(name, 'counterexample:', result)
     if result != expected:
@@ -70,3 +74,75 @@ for shift in range(0,64,11):
     lower_mask = (1 << min(64,shift+11))-1
     prove(f'pass {shift//11+1} order', [], less_equal == ULE(a & lower_mask,b & lower_mask))
 prove('all sparse digits covered', [], less_equal == ULE(a,b))
+
+# Counting and stable scatter for any fixed bucket. Track an arbitrary split
+# of the input into digits below, equal to and above the selected bucket.
+
+hist = Array('hist', IntSort(), IntSort())
+digits, digit, watched, lower, equal, higher = Ints('digits digit watched lower equal higher')
+ranges = [0 < digits, digits <= 65536, 0 <= digit, digit < digits, 0 <= watched, watched < digits]
+parts = [0 <= lower, 0 <= equal, 0 <= higher, lower+equal+higher == i, i < n, n <= limit]
+
+
+def increment(condition):
+    return If(condition, 1, 0)
+
+
+updated = Store(hist, digit, hist[digit]+1)
+next_lower = lower+increment(digit < watched)
+next_equal = equal+increment(digit == watched)
+next_higher = higher+increment(digit > watched)
+prove('count partition step', ranges+parts+[hist[watched] == equal], And(
+    updated[watched] == next_equal, next_lower+next_equal+next_higher == i+1,
+    0 <= next_equal, next_equal <= n))
+
+# Prefix scan converts the current frequency to a starting position while
+# preserving every other bucket, including already scanned positions.
+prefix, remaining = Ints('prefix remaining')
+scan = [0 <= prefix, 0 <= remaining, prefix+remaining == n, n <= limit,
+        0 <= hist[digit], hist[digit] <= remaining]
+scanned = Store(hist, digit, prefix)
+end = prefix+hist[digit]
+prove('exclusive prefix step', ranges+scan, And(
+    scanned[digit] == prefix, end <= n, end+(remaining-hist[digit]) == n,
+    Implies(watched != digit, scanned[watched] == hist[watched])))
+
+# At scatter time each bucket owns [start,start+freq). Its cursor equals
+# start plus the number of occurrences already consumed in the source prefix.
+written = Array('written', IntSort(), IntSort())
+after = Store(written, digit, written[digit]+1)
+cursor = [0 <= start, 0 <= freq, start+freq <= n, n <= limit,
+          0 <= written[watched], written[watched] <= freq,
+          Implies(digit == watched, written[watched] < freq),
+          hist[watched] == start+written[watched]]
+prove('scatter preserves cursor', ranges+cursor, And(
+    updated[watched] == start+after[watched], after[watched] <= freq,
+    Implies(digit == watched, And(start <= hist[digit], hist[digit] < start+freq,
+                                  hist[digit]*8+7 < 2**63))))
+# For any destination index in this bucket, crossing it consumes exactly
+# that slot. Starting with no slots and ending at freq covers the interval.
+slot = Int('slot')
+prove('scatter covers each slot once', ranges+cursor+[start <= slot, slot < start+freq],
+      increment(slot < updated[watched]) == increment(slot < hist[watched]) +
+      increment(And(digit == watched, hist[digit] == slot)))
+prove('scatter covers full interval', cursor+[start <= slot, slot < start+freq],
+      And(Implies(written[watched] == 0, slot >= hist[watched]),
+          Implies(written[watched] == freq, slot < hist[watched])))
+prove('different buckets cannot collide', [0 <= used, used < freq, start+freq <= next_start,
+      0 <= pos], start+used < next_start+pos)
+prove('same bucket preserves input order', [0 <= used, 0 <= i], start+used < start+used+1+i)
+prove('stale cursor loses a slot', ranges+cursor+[digit == watched],
+      hist[watched] == start+after[watched], sat)
+
+# The unrolled group and its scalar remainder cover the original length.
+# Division here is mathematical. The machine setup that computes the
+# remainder via reciprocal multiplication is outside these obligations.
+for width in (3, 5, 6, 8):
+    remainder = n % width
+    bulk = n-remainder
+    prove(f'group of {width} bounds and progress', [0 <= n, n <= limit, 0 <= i,
+          i % width == 0, i < bulk], And(i+width <= bulk, bulk <= n,
+          (i+width)*8 < 2**63, bulk-i-width < bulk-i))
+    prove(f'group of {width} tail', [0 <= n, n <= limit],
+          And(bulk >= 0, bulk % width == 0, bulk+remainder == n,
+              0 <= remainder, remainder < width))
