@@ -68,6 +68,9 @@ inductive Op where
   | branch (target : Nat) (link : Bool)
   | test (target cc : Nat)
   | zero (target a : Nat)
+  | bitSet (target a bit : Nat)
+  | top16 (d v : Nat)
+  | ccmpImm (a imm cc fallback : Nat)
   | ret (a : Nat)
   | literal (d v : Nat)
   | low16 (d v : Nat)
@@ -111,10 +114,16 @@ def decode (pc w : Nat) : Option Op := do
   if w/2^26 == 5 || w/2^26 == 37 then return .branch (branchTarget pc (w%2^26) 26) (w/2^26 == 37)
   if w &&& 0xff000010 == 0x54000000 then return .test dest d
   if w/2^24 == 0xb4 then return .zero dest d
+  if w &&& 0x7f000000 == 0x37000000 then
+    return .bitSet (branchTarget pc (w/32%2^14) 14) d (w/2^19%32 + w/2^31*32)
   if w &&& 0xfffffc1f == 0xd65f0000 then return .ret a
   let lit := w/32%65536
   if hi == 0xd2800000 || hi == 0x52800000 then return .literal d lit
   if hi == 0x92800000 then return .literal d (M-1-lit)
+  if hi == 0xf2e00000 then return .top16 d lit
+  if w &&& 0xffffffe0 == 0xb200f3e0 then return .literal d 0x5555555555555555
+  if w &&& 0xffff0fe0 == 0x1a9f07e0 then return .select d 31 31 cc true
+  if w &&& 0xffe00c10 == 0xfa400800 then return .ccmpImm a b cc (w%16)
   if hi == 0xf2800000 then return .low16 d lit
   if w &&& 0xffffffe0 == 0xb201f3e0 then return .literal d 0xaaaaaaaaaaaaaaaa
   if w &&& 0xffffffe0 == 0xb202e7e0 then return .literal d 0xcccccccccccccccc
@@ -174,6 +183,9 @@ def applyOp (s : S) (op : Op) : S :=
     {t with pc := dst}
   | .test dst cc => if cond s.flags cc then {r with pc := dst} else r
   | .zero dst a => if s.get a == 0 then {r with pc := dst} else r
+  | .bitSet dst a bit => if (s.get a).testBit bit then {r with pc := dst} else r
+  | .top16 d v => r.put d (s.get d % 2^48 + v*2^48)
+  | .ccmpImm a v cc f => {r with flags := if cond s.flags cc then cmp (s.get a) v else flagsOf f}
   | .ret a => {r with pc := s.get a}
   | .literal d v => r.put d v
   | .low16 d v => r.put d (s.get d / 65536 * 65536 + v)

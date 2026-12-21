@@ -148,6 +148,8 @@ An unknown word in the image cannot execute as a runtime call.
 | Linked theorem | What Lean establishes | Required evidence |
 | --- | --- | --- |
 | [machine_result](A64Whole.lean) | Starting at the symbol, the machine returns to LR after exactly `body.cost xs` steps with restored SP and x19–x29, the expected calls and the radix output | Entry ABI, including the conditional allocator contract |
+| [sort_outcome](A64Outcome.lean) | Every call under `CallABI` agrees with the modeled return or reaches the allocation trap with the same call history. |
+| [mesh_entry and mesh_reject](A64MeshEntry.lean) | The physical entry preserves the triangle slice and establishes the range-loop ABI, or rejects a null nonempty or oversized slice. |
 | [sort_refinement](A64Refinement.lean) | Physical execution and `executeSort` agree on the returned array, PC, SP, x19–x29 and calls. The calls satisfy the ownership protocol | Same ABI and the linked kernel certificate |
 | [short_result](A64Return.lean) | Entry through stack spills, length test, reloads and RET preserves all general registers, SP, calls and the input array | Length below two, live entry, bounded registers, valid disjoint stack and array |
 | [mask_result](A64Mask.lean) | NEON reduction, horizontal fold and optional scalar tail compute the OR and AND masks | Initialized vector cursor and valid source |
@@ -336,6 +338,50 @@ and buffers. Each replay checks the predicted step count against the actual
 return state. Nine additional mutations change one instruction in each
 entry or exit block and must fail the decoded block comparison.
 
+### Allocation failures
+
+[Linked.sort_outcome](A64Outcome.lean) starts at the same symbol and supplies
+a witness after exactly `outcomeCost` modeled steps. Under `CallABI`, only
+the successful nontrivial case requires the full three-buffer layout.
+For two or more keys the temporary result must fit in a machine word.
+[The failure proof](A64Failure.lean) follows the call, atomic allocator
+stub, zero test and branch through any padding to the decoded BRK.
+
+| Condition | Calls made before termination | Outcome |
+| --- | --- | --- |
+| Fewer than two keys | None | Return to LR |
+| Null temporary buffer | malloc(8 × count) | Terminal trap |
+| Null histogram after a successful malloc | malloc(8 × count), calloc(1, 8 × bins) | Terminal trap |
+| Both allocations succeed | Full normal trace above | Return to LR |
+
+Both traps preserve the input and prior call history. RAM equals the state
+after the prologue spills. SP remains 80 bytes below its entry value and
+there is no next step. A failed calloc leaves the temporary allocation
+outstanding. The proof claims no unwinding, recovery or process cleanup.
+
+### Mesh entry
+
+[Linked.mesh_entry](A64MeshEntry.lean) covers the linked `_rattle_entry`
+for Bob's `is_closed(tris: &[[u32; 3]], vertex_count: u32)`. x0 is the slice
+base, x1 is the triangle count and w2 supplies the vertex count. The upper
+half of x2 is irrelevant. The [slice relation](A64Slice.lean) reads three
+little-endian u32 values at offsets 0, 4 and 8, with stride 12. It requires
+four-byte alignment, a nonwrapping span with the specified contents and
+separation from the frame. The aligned 48-byte frame saves x22, x21, x20,
+x19, x29 and x30. At the first range-loop instruction x8 holds 12, x9 the
+base and x12 the count. Every component address lies inside the preserved
+slice and the space for three 64-bit keys per triangle is below 2^63 bytes.
+
+`Linked.mesh_reject` needs the stack contract but no readable triangle
+storage. A count above floor((2^63 − 1) / 24) or a null base with nonzero
+length reaches the terminal BRK before any triangle load. Null with zero
+length passes the guards. These checks cannot validate an arbitrary nonzero
+pointer. The range loop itself and subsequent calls remain outside this proof.
+
+[Boundary tests](A64BoundaryReplay.lean) replay 24 allocator cases and 12
+mesh entries per image. Counts at the limit exercise control flow only.
+Two-row fixtures check both possible four-byte offsets in a 64-bit word.
+
 ### Execution limits and diagnostics
 
 For an image with `W` words and `n` input keys the conservative budget is
@@ -410,6 +456,9 @@ reassembles the emitted assembly with a test caller. It checks x19 through
 x29, SP, both array guards and the output against Python sorting. In separate
 temporary libraries it makes each allocation return null and checks SIGTRAP
 on dense and sparse inputs. Short inputs must still return normally.
+The probe also calls the original library with a null empty slice and a
+tetrahedron at both four-byte alignments, checks the vertex bound and
+input preservation, and requires SIGTRAP for each invalid slice guard.
 
 To replay the generated certificate and the standalone model, run
 
@@ -425,7 +474,8 @@ for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Schedule A64Gr
     A64Dispatch A64Route A64Enter A64Batch A64Store A64Bypass A64Pass A64Quiet \
     A64Reset A64Head A64Launch A64Chain A64First A64Select A64Alloc \
     A64Boot A64Start A64Connect A64Pipeline A64Series A64Loops \
-    A64Prologue A64Reload A64Cleanup A64Whole A64Refinement A64PassReplay; do
+    A64Prologue A64Reload A64Cleanup A64Whole A64Refinement A64Failure A64Outcome \
+    A64Slice A64MeshEntry A64PassReplay A64BoundaryReplay; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
 lean -s65536 -DwarningAsError=true build/mir/native3.dylib.lean
@@ -439,7 +489,8 @@ The two outputs should be true and false, respectively.
 The decoder, machine operations and translation of the mesh predicate are
 handwritten. Python and otool recover control flow, resolve symbols and
 associate the trace fragments with their roles. Lean checks the supplied
-instruction image and proves normal entry-to-caller refinement of `_sort`.
+instruction images and proves the return and allocation failure outcomes of
+`_sort` and the entry guards of the mesh caller.
 The proof does not certify Mach-O extraction, an arbitrary instruction
 selection, the entire mesh caller or the MIR compiler. The older conditional
 theorems remain useful for testing the executable runner.

@@ -30,7 +30,7 @@ theorem steps_add (p : Program) (n k : Nat) (s : S) :
     exact congrArg (Option.bind (step p s)) (funext ih)
 
 def terminal : Op → Bool
-  | .brk | .branch .. | .test .. | .zero .. | .ret .. => true
+  | .brk | .bitSet .. | .branch .. | .test .. | .zero .. | .ret .. => true
   | _ => false
 
 /-- A block may end at a control transfer or be cut at any instruction.

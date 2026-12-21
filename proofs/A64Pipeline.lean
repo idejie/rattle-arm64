@@ -15,6 +15,30 @@ def maskCost (r : Mask.Code) (len : Nat) :=
   if len < 8 then r.setup.body.length+len*(r.tail.body.length+1)
   else r.cost (len/8) (len%8)
 
+theorem reduce_span (p : Program) (r : Mask.Code) (v : r.Valid p)
+    (xs : List Nat) (s : S) (entry : MaskEntry r xs s)
+    (view : Mask.Span s (s.get 19) xs) (live : s.trap = false)
+    (len : s.get 22 = xs.length) (pos : 0 < xs.length) :
+    ∃ t, steps p (maskCost r xs.length) s = some t ∧ t.pc = r.tail.next ∧
+      t.trap = false ∧ Mask.Frame s t ∧ Mask.acc t = measure xs := by
+  by_cases short : xs.length < 8
+  · obtain ⟨u,path,pc,ok,f,res⟩ := Mask.prepare p r v s (entry.pc.trans (if_pos short)) live
+      0 xs (by omega) (by rw [entry.off];omega)
+      (by intro h;subst xs;simp at pos) (by simpa using view)
+    exact ⟨u,by rw [maskCost,if_pos short];exact path,pc,ok,f,
+      by rw [res,entry.scalar short,merge_comm,merge_empty]⟩
+  obtain ⟨seed,ptr,size⟩ := entry.vector (by omega)
+  let n := xs.length/8*8
+  have take : (xs.take n).length = n := by simp [Nat.min_eq_left (by unfold n;omega : n ≤ xs.length)]
+  have drop : (xs.drop n).length = xs.length%8 := by rw [List.length_drop];unfold n;omega
+  obtain ⟨t,path,pc,ok,f,res⟩ := Mask.result _ _ v s (xs.take n) (xs.drop n) (xs.length/8)
+    take (by rw [List.take_append_drop];exact view) live
+    (by rw [entry.pc,if_neg short,if_neg (by omega)]) seed ptr (size.trans take.symm)
+    (by rw [← List.length_append,List.take_append_drop];exact len)
+    (entry.off.trans take.symm)
+  rw [List.take_append_drop] at res
+  exact ⟨t,by rw [maskCost,if_neg short,← drop];exact path,pc,ok,f,res⟩
+
 theorem reduce_run (p : Program) (r : Mask.Code) (v : r.Valid p) (e : Env)
     (z : Scatter.Target l) (xs : List Nat) (s : S) (pre : InputState z e xs s)
     (entry : MaskEntry r xs s) :
@@ -34,23 +58,9 @@ theorem reduce_run (p : Program) (r : Mask.Code) (v : r.Valid p) (e : Env)
       by rw [f.1];exact pre.keys,
       (f.2.2.2 19 (by decide) (by decide) (by decide) (by decide) (by decide)).trans pre.base,
       (f.2.2.2 22 (by decide) (by decide) (by decide) (by decide) (by decide)).trans pre.size,live⟩
-  by_cases short : xs.length < 8
-  · obtain ⟨u,path,pc,ok,f,res⟩ := Mask.prepare p r v s (entry.pc.trans (if_pos short)) pre.live
-      0 xs (by have := pre.size;omega) (by rw [entry.off];omega)
-      (by intro h;subst xs;simp at len;omega) (by simpa using view)
-    exact ⟨u,by rw [maskCost,if_pos short];exact path,pc,next u ok f,f,
-      by rw [res,entry.scalar short,merge_comm,merge_empty]⟩
-  obtain ⟨seed,ptr,size⟩ := entry.vector (by omega)
-  let n := xs.length/8*8
-  have take : (xs.take n).length = n := by simp [Nat.min_eq_left (by unfold n;omega : n ≤ xs.length)]
-  have drop : (xs.drop n).length = xs.length%8 := by rw [List.length_drop];unfold n;omega
-  obtain ⟨t,path,pc,ok,f,res⟩ := Mask.result _ _ v s (xs.take n) (xs.drop n) (xs.length/8)
-    take (by rw [List.take_append_drop];exact view) pre.live
-    (by rw [entry.pc,if_neg short,if_neg (by omega)]) seed ptr (size.trans take.symm)
-    (by rw [← List.length_append,List.take_append_drop];exact pre.size.trans len.symm)
-    (entry.off.trans take.symm)
-  rw [List.take_append_drop] at res
-  exact ⟨t,by rw [maskCost,if_neg short,← drop];exact path,pc,next t ok f,f,res⟩
+  obtain ⟨t,path,pc,ok,f,res⟩ := reduce_span p r v xs s entry view pre.live
+    (pre.size.trans len.symm) (by omega)
+  exact ⟨t,path,pc,next t ok f,f,res⟩
 
 /-- A single instruction trace from either initialized mask loop to the
     first count loop. The allocation stubs are the ones in the interpreter. -/

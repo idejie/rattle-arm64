@@ -107,9 +107,11 @@ the linked `_sort` symbol through return to the caller, including
 [all 42 physical loops](proofs/README.md#composing-all-42-loops). Under the
 stated memory and runtime contracts, `Linked.sort_refinement` proves the
 output array, return PC, stack pointer, preserved registers and call history
-agree with the Lean model. This covers normal returns of this sort kernel.
-The surrounding `is_closed` machine code and compiler still have separate
-proof obligations.
+agree with the Lean model. [`Linked.sort_outcome`](proofs/README.md#allocation-failures)
+also covers null allocator results through the terminal ARM64 break instruction.
+For Bob's original [`is_closed` entry](proofs/README.md#mesh-entry), Lean checks
+the slice ABI, stack frame and guards up to the first vertex range loop.
+The rest of the mesh caller and the compiler still have separate proof obligations.
 
 The table below describes the separate text MIR profile.
 

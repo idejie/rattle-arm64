@@ -24,7 +24,7 @@ def Body.cost (b : Body) (xs : List Nat) :=
 
 /-- The loop cursor uses strict end bounds, even after the final load.
     Short inputs never allocate. -/
-structure ABI (img : Image) (s : S) (e : Env) : Prop where
+structure EntryABI (img : Image) (s : S) : Prop where
   pc : s.pc = img.start
   live : s.trap = false
   space : 80 ≤ s.sp
@@ -35,6 +35,8 @@ structure ABI (img : Image) (s : S) (e : Env) : Prop where
   size : s.get 1*8 < 2^63
   bound : s.get 0+s.get 1*8 < M
   stack : apart (s.sp-80) 10 (s.get 0) (s.get 1)
+
+structure ABI (img : Image) (s : S) (e : Env) extends EntryABI img s where
   fresh : 2 ≤ s.get 1 →
     let n := Pass.numBins (input (project s))
     let l : Data.Layout := ⟨s.get 0,e.tmp,e.hist,s.get 1,n⟩
@@ -58,7 +60,7 @@ theorem stack_disjoint (sp ptr n : Nat) (room : 80 ≤ sp)
     a < ptr ∨ ptr+n*8 ≤ a := by unfold apart at sep;omega
 
 theorem entry_path (img : Image) (e : Env) (b : Body) (v : b.Valid img e)
-    (s : S) (pre : ABI img s e) (xs : List Nat) (len : xs.length = s.get 1)
+    (s : S) (pre : EntryABI img s) (xs : List Nat) (len : xs.length = s.get 1)
     (large : 2 ≤ s.get 1) :
     ∃ t, steps (program img e) (b.route.first.length+1+b.init.cost xs.length) s = some t ∧
       Initialized (gate s) t (s.get 0) xs.length ∧ Pass.MaskEntry b.loops.mask xs t := by
@@ -117,7 +119,7 @@ theorem machine (img : Image) (e : Env) (b : Body) (valid : b.Valid img e)
     exact ⟨r,by rw [Body.cost,if_pos short];exact path,ok,pc,sp,fun i _ _ => regs i,
       by rw [history,if_pos short];exact log,arr⟩
   have large : 2 ≤ s.get 1 := by omega
-  obtain ⟨t,start,init,seed⟩ := entry_path _ _ _ valid s pre xs len large
+  obtain ⟨t,start,init,seed⟩ := entry_path _ _ _ valid s pre.toEntryABI xs len large
   obtain ⟨l,z,src,orig,state,protect⟩ := make_input _ _ _ _ pre xs rfl large init
   obtain ⟨_,_,_,loops,clean,tail,exit⟩ := valid
   obtain ⟨u,run,pc,ok,tmp,hist,ctrl,frame,arr⟩ :=

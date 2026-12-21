@@ -1,4 +1,4 @@
-"""Exercise the linked sort assembly with a Darwin ABI caller and fault injection."""
+"""Exercise the linked mesh entry and sort assembly with a Darwin ABI caller and fault injection."""
 import ctypes as ct
 from pathlib import Path
 import random
@@ -55,7 +55,34 @@ def check(fn, values):
         raise AssertionError(f'ABI, guard or result mismatch at length {len(values)}')
 
 
+def mesh_entry(path):
+    fn = ct.CDLL(str(path)).rattle_entry
+    fn.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_uint32]
+    fn.restype = ct.c_bool
+    return fn
+
+
+def check_mesh(path):
+    fn = mesh_entry(path)
+    if not fn(None, 0, 0):
+        raise AssertionError('empty slice rejected')
+    tetra = [0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0]
+    for offset in (0, 4):
+        data = (ct.c_uint64 * 8)()
+        addr = ct.addressof(data) + 8 + offset
+        (ct.c_uint32 * 12).from_address(addr)[:] = tetra
+        before = bytes(data)
+        if not fn(addr, 4, 4) or fn(addr, 4, 3) or bytes(data) != before:
+            raise AssertionError(('triangle layout or vertex count', offset))
+    for mode in ('null', 'oversized'):
+        result = subprocess.run([sys.executable, __file__, path, mode])
+        if result.returncode != -signal.SIGTRAP:
+            raise AssertionError((mode, result.returncode))
+    print('mesh slice alignment, bounds, empty slice and both entry traps passed')
+
+
 def run(path, work):
+    check_mesh(path)
     asm = Path(str(path)+'.s').read_text()
     lib = work/'probe.dylib'
     assemble(asm, lib)
@@ -81,7 +108,12 @@ def run(path, work):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3:
+    if len(sys.argv) == 3 and sys.argv[2] in ('null', 'oversized'):
+        # Use a non-null pointer for the length check to isolate the two guards.
+        data = ct.c_uint32(0)
+        args = (None, 1) if sys.argv[2] == 'null' else (ct.byref(data), (2**63-1)//24+1)
+        mesh_entry(sys.argv[1])(*args, 0)
+    elif len(sys.argv) == 3:
         check(probe(sys.argv[1]), [0, 1 if sys.argv[2] == 'dense' else 2**64-1]*8)
     else:
         with tempfile.TemporaryDirectory() as tmp:

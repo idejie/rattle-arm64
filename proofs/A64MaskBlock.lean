@@ -11,7 +11,7 @@ def Piece.endPC (b : Piece) := bump b.pc b.body.length
 def Piece.next (b : Piece) := (b.endPC+4)%M
 
 def straight : Op → Bool
-  | .nop | .literal .. | .low16 .. | .field .. | .left .. | .mask .. | .logic ..
+  | .top16 .. | .ccmpImm .. | .nop | .literal .. | .low16 .. | .field .. | .left .. | .mask .. | .logic ..
   | .plus .. | .addImm .. | .ccmp .. | .select .. | .high .. | .msub ..
   | .splat .. | .vlogic .. | .extract .. | .fmov ..
   | .sub _ _ 1 true false | .sub _ _ _ true true | .sub _ _ _ false true | .sub _ _ _ false false

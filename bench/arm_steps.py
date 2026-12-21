@@ -20,11 +20,11 @@ def machine(path):
     return start, code, [stubs[name] for name in names]
 
 
-def declaration(info):
+def declaration(info, name='image'):
     start, code, stubs = info
     rows = [', '.join(map(hex, code[i:i+12])) for i in range(0, len(code), 12)]
     text = ',\n    '.join(rows)
-    return f"""def image : A64.ISA.Image :=
+    return f"""def {name} : A64.ISA.Image :=
   ⟨{start:#x}, #[{text}],
    {', '.join(map(hex, stubs))}⟩
 """
@@ -583,10 +583,91 @@ theorem sort_refinement (e : Env) (s : S) (h : ABI image s e) (scratch : Nat →
 """
 
 
+def allocation_faults(info):
+    """Bind the three allocation failures to their common physical BRK."""
+    image = Fragments(info)
+    checks = [pc for pc in range(image.start, image.end, 4)
+              if image.word(pc) & 0xff00001f == 0xb4000000]
+    require(len(checks) == 3, 'expected three allocation checks')
+    target, = {image.target(pc) for pc in checks}
+    stop = next(pc for pc in range(target, image.end, 4) if image.word(pc) != 0xd503201f)
+    return f"""
+def fault : Piece := {image.piece(target, stop, '[]')}
+
+theorem faults_valid (e : Env) : Pass.Faults (program image e) body.loops.boot fault := by
+  have h : BreakAt bare fault := by
+    unfold BreakAt Piece.Valid
+    exact ⟨by decide,by decide,by decide,by decide⟩
+  unfold BreakAt Piece.Valid at h
+  rw [block_ext bare (program image e) rfl] at h
+  exact ⟨h,rfl,rfl,rfl⟩
+
+theorem sort_outcome (e : Env) (s : S) (pre : CallABI image s e)
+    (scratch : Nat → Radix.Buffer) :
+    ∃ t, steps (program image e) (outcomeCost body fault e (input (project s))) s = some t ∧
+      Matches image e fault s t kernel scratch
+        (executeSort kernel (project s) e.tmp e.hist e.volatile) :=
+  outcome image e body (body_valid e) fault (faults_valid e) kernel ⟨vector_ok,ready⟩ s pre scratch
+
+#print axioms sort_outcome
+"""
+
+
+def mesh_entry(library, info):
+    """Recover the physical slice guard and the first range-loop instruction."""
+    src = Image(library)
+    start = src.symbols['_rattle_entry']
+    path = src.path(start)
+    limit, null = [pc for pc in path if src.ins[pc][0] in ('b.hi', 'tbnz')][:2]
+    compare = next(pc for pc in path if src.ins[pc][0] != 'stp')
+    cursor = next(pc for pc in path if src.ins[pc][0] == 'subs')
+    target = src.edge(limit)
+    require(src.edge(null) == target, 'split mesh guard exits')
+    trap = src.resolve(target)
+    require(src.ins[trap][0] == 'brk' and cursor < trap, 'invalid mesh fault block')
+    view = (start, [src.words[pc] for pc in range(start, trap+4, 4)], info[2])
+    piece = Fragments(view).piece
+    return declaration(view, 'caller') + f"""
+def meshCode : Mesh.Code :=
+  ⟨{piece(start, compare, 'Mesh.stores')},
+   {piece(compare, limit, 'Mesh.guardOps')},
+   {piece(limit+4, null, '[]')},
+   {piece(null+4, cursor, 'Mesh.args')},
+   {piece(target, trap, '[]')}⟩
+
+def callerProgram : Program := ⟨fetch caller,fun _ => none⟩
+
+theorem mesh_valid : meshCode.Valid callerProgram ∧
+    block callerProgram 1 meshCode.setup.endPC = some [.sub 10 12 1 true true] := by
+  simp only [Mesh.Code.Valid,Mesh.Saves,BreakAt,Piece.Valid]
+  repeat' first | apply And.intro | decide
+
+theorem mesh_entry (s : S) (pc : s.pc = caller.start) (live : s.trap = false)
+    (stack : Mesh.Stack s) (tris : List Closure.Triangle) (vertices : Fin (2^32))
+    (h : Mesh.Arguments s tris vertices) :
+    ∃ t, steps callerProgram (meshCode.cost s) s = some t ∧ Mesh.Ready meshCode s t ∧
+      t.get 12 = tris.length ∧ t.get 2 % 2^32 = vertices.val ∧
+      Mesh.Slice t (t.get 9) tris ∧ tris.length*3*8 < 2^63 ∧
+      ∀ (i : Fin tris.length) (j : Fin 3),
+        let a := t.get 9+i.val*12+j.val*4
+        t.get 9 ≤ a ∧ a+4 ≤ t.get 9+tris.length*12 ∧ a%4 = 0 ∧ a+4 ≤ A64.M :=
+  Mesh.entry _ _ mesh_valid.1 s pc live stack tris vertices h
+
+theorem mesh_reject (s : S) (pc : s.pc = caller.start) (live : s.trap = false)
+    (stack : Mesh.Stack s) (bad : Mesh.invalid s) :
+    ∃ t, steps callerProgram (meshCode.cost s) s = some t ∧ t.trap = true ∧
+      t.pc = meshCode.fault.endPC ∧ Mesh.Frame s t ∧ t.calls = s.calls ∧ step callerProgram t = none :=
+  Mesh.reject _ _ mesh_valid.1 s pc live stack bad
+
+#print axioms mesh_entry
+#print axioms mesh_reject
+"""
+
+
 def step_proofs(info, parts):
     routes = short_route(info) + mask_routes(info, parts) + scan_routes(info) + count_routes(parts) + scatter_routes(parts)
     routes += pass_routes(info, parts) + bridge_routes(info, parts) + boot_routes(info, parts)
-    routes += loop_schedule() + function_route(info, parts)
+    routes += loop_schedule() + function_route(info, parts) + allocation_faults(info)
     return declaration(info) + routes + """
 theorem short_result (s : S)
     (start : s.pc = image.start) (live : s.trap = false) (short : s.get 1 < 2)

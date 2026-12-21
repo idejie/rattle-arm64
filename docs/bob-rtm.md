@@ -177,8 +177,11 @@ the result in the original array. `Linked.sort_refinement` proves agreement
 with `executeSort` on the normal path, including the ownership protocol.
 These theorems require valid entry registers and memory, successful fresh
 allocations for nontrivial inputs, and the modeled runtime contracts. The
-physical caller that implements the mesh predicate still needs its own
-composition proof.
+[unified outcome theorem](../proofs/README.md#allocation-failures) also
+handles null allocation results. A failed calloc traps with the temporary
+buffer still allocated. The [mesh entry proof](../proofs/README.md#mesh-entry)
+covers the original slice arguments and guards through the start of the
+vertex range loop. The loop and the rest of the caller still need composition.
 
 ## Measurements
 
@@ -375,3 +378,24 @@ milliseconds over nine timed calls after warmup.
 Proof construction and checking run offline. The O3 text section matched
 the previous build byte for byte. The two dense fixtures favored native
 O3 and the sparse fixture favored Rust.
+
+### Allocation outcomes and mesh entry
+
+Both the original and relocated images passed the Lean dependency audit,
+24 allocator replays, 12 slice replays and 19 model comparisons per image.
+The native ABI probe checked 630 sort cases, both allocator faults on both
+schedules, empty input, two slice alignments and both invalid slice guards.
+
+The [raw samples](benchmarks/sort-outcome.json) measure the full predicate
+on 10,000 triangles after proof checking finished. Each value is the median
+of nine samples in milliseconds. All 6,115 mesh comparisons passed.
+
+| Vertex IDs | Native O3 | Previous | Rust |
+| --- | ---: | ---: | ---: |
+| Dense | 0.3038 | 0.3050 | 0.4225 |
+| Dense near u32 limit | 0.3066 | 0.3075 | 0.4177 |
+| Spaced by 400,003 | 0.4787 | 0.4754 | 0.4035 |
+
+Native O3 and the previous build had identical text sections. The small
+timing differences between those builds reflect run variation. Sparse IDs
+remain the slowest case relative to Rust.
