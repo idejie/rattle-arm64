@@ -115,8 +115,12 @@ build/smt/bin/python bench/bob_native.py --check-arm --theorem build/mir/kernel.
 
 The check runs before any benchmark calls. It exits with an error if a proof
 query is inconclusive, a negative control fails to produce a counterexample,
-or the linked text differs from the reviewed machine code. Other Clang versions
-may generate a different layout that requires a new review.
+or control flow falls outside the supported shape. The [path extractor](../bench/arm_cfg.py)
+locates symbols and follows branch targets, fall-through, padding and direct jumps.
+It checks the binary digest against the current build manifest. No previous text
+digest or instruction address is required. The checkers still expect specific
+register roles, instruction sequences, loop schedules and branch structure.
+A different compiler or optimization level may require additional proof rules.
 
 | Checker | Positive checks | Negative controls |
 | --- | ---: | ---: |
@@ -150,11 +154,13 @@ instructions and proves quotient bounds and remainder dispatch for group sizes
 zeroing calls, scan setup and cleanup using summarized loop exits. Negative
 controls include an incorrect reciprocal and an undersized histogram.
 
-The machine checks and Lean proof remain separate. The linked closure checker
-assumes the ordered permutation that Lean establishes for its own sort model.
-A complete machine proof still needs an instruction-level refinement of the
-model, including memory lifetimes, library calls and composition across all
-branch and loop cut points. There is no end-to-end ARM64 verdict.
+With `--check-composition`, [the certificate generator](../bench/linked_lean.py)
+also exports selected linked words to Lean. The resulting `Linked.checked`
+theorem connects their restricted execution semantics to the closure predicate.
+See the [scope and replay instructions](../proofs/README.md#linked-instructions).
+The Z3 queries remain separate. A full binary theorem still needs the counting
+and scatter loops, mask reduction, entry and exit paths, memory lifetimes,
+library calls and a proof connecting live states across all blocks.
 
 ## Measurements
 
@@ -198,3 +204,17 @@ The [run with the Lean model](benchmarks/composed-model.json) passed all 6,115
 mesh comparisons. Native medians were 0.302, 0.296 and 0.477 ms. Rust medians
 were 0.408, 0.410 and 0.405 ms. The slower sparse case remains visible in the
 results. The model and its proof checks run outside the timing loop.
+
+The [linked refinement run](benchmarks/linked-refinement.json) repeated the
+6,115 comparisons with `--check-composition`. The raw text section matched the
+previous library byte for byte. Checking happens before timing. The medians
+below are milliseconds for 10,000 triangles across nine rounds.
+
+| Vertex IDs | Native ARM64 | Previous library | Rust |
+| --- | ---: | ---: | ---: |
+| Dense | 0.307 | 0.304 | 0.417 |
+| Dense near u32 limit | 0.298 | 0.306 | 0.423 |
+| Spaced by 400,003 | 0.466 | 0.461 | 0.403 |
+
+The sparse workload took about 16% longer than Rust. Differences between the
+two libraries with identical instructions illustrate run-to-run variation.

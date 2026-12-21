@@ -40,6 +40,29 @@ the forward implication. The equivalence is for the modeled implementation.
    membership and uniqueness through the permutation, and combines the result
    with the range and reverse-edge checks.
 
+## Linked instructions
+
+For each checked library, [the extractor](../bench/linked_lean.py) writes
+`<library>.lean` with the binary digest, selected instruction words and loop
+addresses. Lean checks the concrete decodings by reduction. The generated
+`Linked.checked` theorem quantifies over all inputs satisfying the capacity
+bound and all scratch buffers. It proves that the resulting hybrid evaluator
+returns true exactly when `Closure.Closed` holds.
+
+| Module | Machine behavior | Refinement |
+| --- | --- | --- |
+| [A64](A64.lean) | Three shifted OR instructions, a rotation, a binary search loop and final load and compare | Packed edges, reversal and search over a bounded nonempty window |
+| [A64Scan](A64Scan.lean) | Six sparse and two dense in-place histogram scans | Every completed prefix contains the exclusive sums and the remaining cells retain their original values |
+| [A64Pairs](A64Pairs.lean) | Pair loads, early rejection and decrementing loop | Adjacent distinctness and composition with sorting and reverse lookup |
+
+The decoder checks 68 operations in the original library, plus the zero result
+on the duplicate exit. Loop traces retain physical PCs. Lean checks alignment,
+successors, signed branch offsets, the duplicate exit and conditional back
+edges, including any intervening NOPs and direct jumps. The emitter supplies
+the other block boundaries and the order of the straight-line instructions.
+The digest is provenance metadata. Rebuild the certificate when changing the
+library, since replaying a saved theorem only checks its embedded words.
+
 ## Run the checks
 
 Use the [upstream export and toolchain instructions](../docs/bob-rtm.md) for
@@ -59,14 +82,26 @@ Quot.sound. It also runs [the same model](Run.lean) through the Lean interpreter
 and compares 19 small meshes with the compiled function. One of the cases has
 three distinct directed edges and reverse membership but includes a self-loop.
 
-For a standalone model check, use the same version of Lean and run
+To test relocation, run the following after the composed check. The test
+swaps the two functions, moves the search blocks and inserts jumps and padding.
+It reruns both checkers and the 19 comparisons. Four independently reassembled
+mutants change a rotation, redirect a branch, insert a store or add an undefined
+instruction. The certificate tests also mutate the rotation, back edge,
+duplicate result and histogram store directly in the extracted words.
+
+```sh
+build/smt/bin/python bench/test_arm_cfg.py build/mir/native3.dylib
+```
+
+To replay the generated certificate and the standalone model, run
 
 ```sh
 mkdir -p build/proofs
 export LEAN_PATH="$PWD/build/proofs"
-for name in Radix Scatter Closure; do
+for name in Radix Scatter Closure A64 A64Scan A64Pairs; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
+lean -DwarningAsError=true build/mir/native3.dylib.lean
 printf '3 0 1 2 2 1 0\n2 0 0 1\n' | lean --run proofs/Run.lean
 ```
 
@@ -74,12 +109,15 @@ The two outputs should be true and false, respectively.
 
 ## What remains trusted
 
-The definitions are handwritten translations of the algorithm and of Bob's
-predicate. The machine checks separately model parts of a reviewed linked image.
-A theorem relating the actual instruction stream, heap, control flow and calling
-convention to these Lean functions is still missing. In particular the model uses
-unbounded natural arithmetic, an abstract immutable input and separate functional
-buffers. The buffer bounds constrain indices and allocation sizes without
-modeling address provenance, allocation failure, clearing or deallocation.
-The upstream AnTT artifacts are checked separately. The ARM64 manifest retains
-`verified: false`.
+The decoder, instruction semantics and translation of the mesh predicate are
+handwritten. Python and otool locate the words and associate them with the
+intended control-flow regions. The evaluator initializes registers at block
+boundaries and uses relative addresses and separate functional buffers.
+The range guard, outer loops, mask selection, histogram counting and scatter
+still use algorithm definitions. Separate Z3 checks cover selected transitions
+under assumed entry states. Lean does not import those solver results.
+
+A complete proof needs a common machine state across the remaining blocks,
+including the Darwin ABI, allocation, zeroing, valid pointer ranges, cleanup
+and return. The upstream AnTT artifacts are checked separately. The ARM64
+manifest retains `verified: false`.

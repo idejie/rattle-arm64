@@ -6,24 +6,20 @@ checks summarize loops and assume the specified behavior of library calls.
 """
 from pathlib import Path
 import re
-import subprocess
+from arm_cfg import Image, sorting
 import sys
 
 import z3 as z
 
-from rtm_arm_check import State, bv, disassemble, require
+from rtm_arm_check import State, bv, require
 
 
 def loops(path):
-    disassemble(path)  # Require the reviewed text image and theorem-table match.
-    text = subprocess.check_output(['otool', '-tvV', path], text=True)
-    code, result = {}, []
-    for line in text.split('_sort:\n')[1].splitlines():
-        addr, op, *args = line.split(None, 2)
-        pc = int(addr, 16)
-        code[pc] = (op, args[0] if args else '')
-        if op == 'b.ne' and int(args[0], 16) < pc:
-            start = int(args[0], 16)
+    code = sorting(Image(path))
+    result = []
+    for pc, (op, operand) in code.items():
+        if op == 'b.ne' and int(operand, 16) < pc:
+            start = int(operand, 16)
             result.append([code[k] for k in range(start, pc, 4)])
     require(len(result) == 42, 'unexpected sort loop layout')
     return code, result[2:]
@@ -264,17 +260,18 @@ class Reduction:
 
 
 def check_reduction(code, negative=False):
+    at = code.at
     from functools import reduce
     from operator import and_, or_
 
-    for pc, expected in [(0x628, ('b.ne', '0x5fc')), (0x660, ('b.eq', '0x680')),
-                         (0x67c, ('b.ne', '0x66c')), (0x5cc, ('b', '0x664'))]:
+    for pc, expected in [(at['group_end'], ('b.ne', hex(at['group']))), (at['skip'], ('b.eq', hex(at['choose']))),
+                         (at['scalar_end'], ('b.ne', hex(at['scalar']))), (at['vector']-4, ('b', hex(at['tail'])))]:
         require(code[pc] == expected, 'unreviewed mask branch')
     n, p, remaining, union, common = z.BitVecs('n p remaining union common', 64)
     groups = n & ~7
-    init = Reduction(dict(x22=n, x19=p)).run(code, 0x5d0, 0x5fc)
+    init = Reduction(dict(x22=n, x19=p)).run(code, at['vector'], at['group'])
     checks = [init.reg['x8'] == groups, init.reg['x9'] == p+32, init.reg['x10'] == groups]
-    small = Reduction({}).run(code, 0x5c0, 0x5cc)
+    small = Reduction({}).run(code, at['short'], at['vector']-4)
     checks.extend([small.reg['x8'] == 0, small.reg['x21'] == 0, small.reg['x23'] == -1])
     regs = dict(x9=p+32, x10=remaining, x8=groups, x22=n)
     accumulators = [('v1', 'v5', 'v6', 'v7'), ('v0', 'v2', 'v3', 'v4')]
@@ -282,7 +279,7 @@ def check_reduction(code, negative=False):
         for name in names:
             checks.append(init.reg[name] == identity)
             regs[name] = z.BitVec(name, 128)
-    vec = Reduction(regs).run(code, 0x5fc, 0x628)
+    vec = Reduction(regs).run(code, at['group'], at['group_end'])
     require(len(vec.reads) == 8, 'expected eight keys')
     checks.extend(offset == p+8*i for i, offset in enumerate(vec.reads))
     checks.extend([vec.reg['x9'] == p+96, vec.reg['x10'] == remaining-8,
@@ -292,14 +289,14 @@ def check_reduction(code, negative=False):
         for i, name in enumerate(names):
             pair = z.Concat(keys[2*i+1], keys[2*i])
             checks.append(vec.reg[name] == op(regs[name], pair))
-    vec.run(code, 0x62c, 0x660)
+    vec.run(code, at['fold'], at['skip'])
     for names, op, dest in zip(accumulators, (or_, and_), ('x21', 'x23')):
         lanes = [z.Extract(k+63, k, regs[name]) for name in names for k in (0, 64)]
         checks.append(vec.reg[dest] == reduce(op, lanes+keys))
     checks.append(vec.eq == (n == groups))
-    tail = Reduction(dict(x19=p, x22=n, x8=groups)).run(code, 0x664, 0x66c)
+    tail = Reduction(dict(x19=p, x22=n, x8=groups)).run(code, at['tail'], at['scalar'])
     checks.extend([tail.reg['x8'] == p+8*groups, tail.reg['x9'] == n-groups])
-    step = Reduction(dict(x8=p, x9=remaining, x21=union, x23=common)).run(code, 0x66c, 0x67c)
+    step = Reduction(dict(x8=p, x9=remaining, x21=union, x23=common)).run(code, at['scalar'], at['scalar_end'])
     checks.extend([step.reg['x8'] == p+8, step.reg['x9'] == remaining-1,
                    step.eq == (remaining == 1), step.reg['x21'] == union | step.input[p],
                    step.reg['x23'] == common & step.input[p]])
@@ -398,6 +395,7 @@ def check_control(code, regions, negative=False):
     Treat allocation, zeroing and free as ABI calls with their usual contracts.
     Each counted group, prefix scan and scatter is summarized at its exit.
     """
+    at = code.at
     n, src, tmp, hist, union, common = z.BitVecs('n src tmp hist union common', 64)
     assumptions = [z.UGE(n, 2), z.ULT(n, 1 << 60)]
     claims = []
@@ -411,30 +409,30 @@ def check_control(code, regions, negative=False):
         require(inst == op and text.endswith('symbol stub for: _'+target),
                 f'unexpected runtime call at {pc:#x}')
 
-    gate = State(dict(x0=src, x1=n)).run(code, 0x590, 0x598)
-    require(z.is_true(z.simplify(gate.outcomes([(0x5b0, z.UGE(n, 2))]))), 'small input guard')
+    gate = State(dict(x0=src, x1=n)).run(code, at['gate'], at['restore'])
+    require(z.is_true(z.simplify(gate.outcomes([(at['big'], z.UGE(n, 2))]))), 'small input guard')
     gate.branches.clear()
-    gate.run(code, 0x5b0, 0x5c0)
-    claims.extend([gate.outcomes([(0x5d0, z.UGE(n, 8))]), gate.reg['x19'] == src,
+    gate.run(code, at['big'], at['short'])
+    claims.extend([gate.outcomes([(at['vector'], z.UGE(n, 8))]), gate.reg['x19'] == src,
                    gate.reg['x22'] == n])
     state = State(dict(x19=src, x22=n, x21=union, x23=common))
-    state.run(code, 0x680, 0x68c)
-    call(0x68c, 'malloc')
+    state.run(code, at['choose'], at['malloc'])
+    call(at['malloc'], 'malloc')
     claims.append(state.reg['x0'] == n*8)
     state.reg['x0'] = tmp
-    state.run(code, 0x690, 0x6bc)
-    claims.extend([state.outcomes([(0x1618, tmp == 0), (0x11d8, compact)]),
+    state.run(code, at['allocated'], at['sparse'])
+    claims.extend([state.outcomes([(at['trap'], tmp == 0), (at['dense'], compact)]),
                    state.reg['x20'] == tmp, state.reg['x23'] == mask,
                    state.reg['x26'] == lo, state.reg['x8'] == largest])
-    for dense, start, alloc, stages in [(False, 0x6bc, 0x6c4, range(6)),
-                                        (True, 0x11d8, 0x11e4, range(6, 8))]:
+    for dense, start, alloc, stages in [(False, at['sparse'], at['sparse_alloc'], range(6)),
+                                        (True, at['dense'], at['dense_alloc'], range(6, 8))]:
         size = (largest+1)*8 if dense else bv(16384)
         s = State(state.reg).run(code, start, alloc)
         call(alloc, 'calloc')
         claims.extend([s.reg['x0'] == 1, s.reg['x1'] == size])
         s.reg['x0'] = hist
         s.run(code, alloc+4, alloc+12)
-        claims.extend([s.outcomes([(0x1618, hist == 0)]), s.reg['x21'] == hist])
+        claims.extend([s.outcomes([(at['trap'], hist == 0)]), s.reg['x21'] == hist])
         pc = alloc+12
         for stage in stages:
             (count_start, scan_start), (scatter_start, end) = regions[2*stage:2*stage+2]
@@ -463,14 +461,14 @@ def check_control(code, regions, negative=False):
                 claims.append(s.reg['x9'] == size)
             require(code[scatter_start-4] == ('b.ne', hex(scan_top)), 'unexpected scan exit')
             pc = end
-        require(pc == 0x15f4, 'missing cleanup')
+        require(pc == at['cleanup'], 'missing cleanup')
         s.run(code, pc, pc+4)
         call(pc+4, 'free')
         claims.append(s.reg['x0'] == hist)
         s.run(code, pc+8, pc+12)
         claims.append(s.reg['x0'] == tmp)
-        call(0x1614, 'free', 'b')
-    require(code[0x1618] == ('brk', '#0x1'), 'missing allocation failure trap')
+        call(at['tailcall'], 'free', 'b')
+    require(code[at['trap']] == ('brk', '#0x1'), 'missing allocation failure trap')
     solver = z.Solver()
     solver.set(timeout=15000)
     solver.add(*assumptions, z.Not(z.And(*claims)))
@@ -483,8 +481,10 @@ def main(path):
     require(len(schedules) == 16, 'unexpected number of radix schedules')
     regions = [check_schedule(code, pc, i//2, i%2) for i, pc in enumerate(schedules)]
     check_control(code, regions)
-    wrong_size = code.copy()
-    wrong_size[0x11dc] = ('add', 'x1, x25, #0x0')
+    from copy import copy
+    at = code.at
+    wrong_size = copy(code)
+    wrong_size[at['dense']+4] = ('add', 'x1, x25, #0x0')
     check_control(wrong_size, regions, negative=True)
     print('A64 sort control and allocation arguments passed, including one negative control')
     bad_divisor = code.copy()
@@ -492,8 +492,8 @@ def main(path):
     check_schedule(bad_divisor, schedules[0], 0, False, negative=True)
     print('16 A64 bulk/tail schedules and one negative control passed')
     check_reduction(code)
-    bad_mask = code.copy()
-    bad_mask[0x638] = ('ext.16b', 'v5, v1, v1, #0x0')
+    bad_mask = copy(code)
+    bad_mask[code.unique('ext.16b', at['fold'], next(k for k, v in code.items() if v[0] == 'fmov'))] = ('ext.16b', 'v5, v1, v1, #0x0')
     check_reduction(bad_mask, negative=True)
     for i, body in enumerate(bodies):
         check(body, *divmod(i, 5))

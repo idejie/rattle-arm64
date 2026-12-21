@@ -82,7 +82,7 @@ if __name__ == '__main__':
             subprocess.run([sys.executable, root/'bench'/script, *inputs], check=True)
     if args.check_composition:
         import check_composition
-        check_composition.check(fast)
+        check_composition.check(fast, out/'native3.dylib')
     if args.inspect:
         if not args.obj:
             parser.error('Please specify at least one OBJ file')
