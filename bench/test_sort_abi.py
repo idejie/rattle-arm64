@@ -30,7 +30,12 @@ def wrapper():
 def assemble(assembly, out, fail=None):
     prefix, body = assembly.split('_sort:', 1)
     body, suffix = body.split('.subsections_via_symbols', 1)
-    if fail:
+    if fail == 'edges':
+        call = 'bl\t_malloc'
+        if prefix.count(call) != 1:
+            raise ValueError('expected a single edge allocation')
+        prefix = prefix.replace(call, 'bl\tLprobe_null')
+    elif fail:
         call = 'bl\t_'+fail
         if call not in body:
             raise ValueError('missing allocation call')
@@ -84,6 +89,14 @@ def check_mesh(path):
 def run(path, work):
     check_mesh(path)
     asm = Path(str(path)+'.s').read_text()
+    edge_fault = work/'edge_fault.dylib'
+    assemble(asm, edge_fault, 'edges')
+    for mode in ('empty', 'valid', 'range'):
+        result = subprocess.run([sys.executable, __file__, edge_fault, mode])
+        expected = 0 if mode == 'range' else -signal.SIGTRAP
+        if result.returncode != expected:
+            raise AssertionError(('mesh allocation', mode, result.returncode))
+    print('edge allocation failure traps on empty and valid inputs, all range errors bypass malloc')
     lib = work/'probe.dylib'
     assemble(asm, lib)
     fn = probe(lib)
@@ -108,7 +121,20 @@ def run(path, work):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[2] in ('null', 'oversized'):
+    if len(sys.argv) == 3 and sys.argv[2] in ('empty', 'valid', 'range'):
+        fn = mesh_entry(sys.argv[1])
+        data = (ct.c_uint32 * 6)(0, 1, 2, 2, 1, 0)
+        if sys.argv[2] == 'range':
+            for i in range(len(data)):
+                saved, data[i] = data[i], 3
+                if fn(data, 2, 3):
+                    raise AssertionError(('invalid vertex accepted', i))
+                data[i] = saved
+        elif sys.argv[2] == 'empty':
+            fn(None, 0, 0)
+        else:
+            fn(data, 2, 3)
+    elif len(sys.argv) == 3 and sys.argv[2] in ('null', 'oversized'):
         # Use a non-null pointer for the length check to isolate the two guards.
         data = ct.c_uint32(0)
         args = (None, 1) if sys.argv[2] == 'null' else (ct.byref(data), (2**63-1)//24+1)

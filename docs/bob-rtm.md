@@ -180,8 +180,10 @@ allocations for nontrivial inputs, and the modeled runtime contracts. The
 [unified outcome theorem](../proofs/README.md#allocation-failures) also
 handles null allocation results. A failed calloc traps with the temporary
 buffer still allocated. The [mesh entry proof](../proofs/README.md#mesh-entry)
-covers the original slice arguments and guards through the start of the
-vertex range loop. The loop and the rest of the caller still need composition.
+covers the original slice arguments and guards. The [mesh prefix proof](../proofs/README.md#range-checks-and-edge-construction)
+extends through the vertex scan and edge allocation to the sort call.
+It establishes the complete input array at the call boundary. Applying
+the sort theorem there and verifying the subsequent caller remain open.
 
 ## Measurements
 

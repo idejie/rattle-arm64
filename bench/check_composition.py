@@ -65,7 +65,8 @@ def check(native, library):
                        'A64Alloc', 'A64Boot', 'A64Start', 'A64Connect', 'A64Pipeline',
                        'A64Series', 'A64Loops', 'A64Prologue', 'A64Reload', 'A64Cleanup',
                        'A64Whole', 'A64Refinement', 'A64Failure', 'A64Outcome', 'A64Slice',
-                       'A64MeshEntry', 'A64MeshRange', 'A64PassReplay', 'A64BoundaryReplay'):
+                       'A64MeshEntry', 'A64MeshRange', 'A64EdgeStep', 'A64EdgeLoop',
+                       'A64EdgeAlloc', 'A64MeshEdges', 'A64MeshReplay', 'A64PassReplay', 'A64BoundaryReplay'):
             run('-DwarningAsError=true', '-o', Path(tmp)/(module+'.olean'),
                 root/'proofs'/(module+'.lean'))
         audit = Path(tmp)/'Audit.lean'
@@ -93,6 +94,7 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
                                   Path(tmp)/'Linked.olean', linked, timeout=600)
         names += ('Linked.sorted', 'Linked.checked', 'Linked.function_result',
                   'Linked.sort_outcome', 'Linked.mesh_entry', 'Linked.mesh_reject', 'Linked.mesh_range',
+                  'Linked.mesh_edges', 'Linked.mesh_prefix',
                   'Linked.machine_result', 'Linked.sort_refinement',
                   'Linked.loops_result', 'Linked.pipeline', 'Linked.pair_result',
                   'Linked.pass_result', 'Linked.passes_valid', 'Linked.mask_result',
@@ -106,18 +108,20 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
                 raise ValueError(f'Unexpected proof dependencies for {name}: {output}')
         print(output, end='')
         sample = Path(tmp)/'Replay.lean'
-        sample.write_text('import Linked\nimport A64ScatterReplay\nimport A64BoundaryReplay\n'
+        sample.write_text('import Linked\nimport A64ScatterReplay\nimport A64BoundaryReplay\nimport A64MeshReplay\n'
                           '#eval A64.ISA.Mask.replay Linked.bare Linked.masks\n'
                           '#eval A64.ISA.Pass.replay Linked.image Linked.passes Linked.bridges\n'
                           '#eval A64.ISA.Pass.Loops.replay Linked.image Linked.loops\n'
                           '#eval A64.ISA.Body.replay Linked.image Linked.body\n'
                           '#eval A64.ISA.replayFaults Linked.image Linked.body Linked.fault\n'
+                          '#eval A64.ISA.Mesh.replayPrefix Linked.caller Linked.builder Linked.rangeCode\n'
                           '#eval A64.ISA.Mesh.replay Linked.callerProgram Linked.meshCode\n'
                           '#eval A64.ISA.Scatter.replayAll Linked.image Linked.scatters\n'
                           + arm_steps.regression(image))
         actual = run('-s65536', sample)
         if '31 mask paths passed' not in actual or '96 composed pass paths passed' not in actual or \
                 '24 allocator paths passed' not in actual or \
+                '52 mesh prefix paths passed' not in actual or \
                 '12 slice entry paths passed' not in actual or \
                 '9 boundary mutations' not in actual or \
                 '22 entry-to-caller paths passed' not in actual or \

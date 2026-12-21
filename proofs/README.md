@@ -149,6 +149,8 @@ An unknown word in the image cannot execute as a runtime call.
 | --- | --- | --- |
 | [machine_result](A64Whole.lean) | Starting at the symbol, the machine returns to LR after exactly `body.cost xs` steps with restored SP and x19–x29, the expected calls and the radix output | Entry ABI, including the conditional allocator contract |
 | [sort_outcome](A64Outcome.lean) | Every call under `CallABI` agrees with the modeled return or reaches the allocation trap with the same call history. |
+| [mesh_range](A64MeshRange.lean) | Starting at the symbol, the scan reaches the allocation block exactly when all vertices are in range. |
+| [mesh_edges](A64MeshEdges.lean) | The edge allocator traps on null or the caller enters the sort symbol with the exact array from `Closure.edges`. |
 | [mesh_entry and mesh_reject](A64MeshEntry.lean) | The physical entry preserves the triangle slice and establishes the range-loop ABI, or rejects a null nonempty or oversized slice. |
 | [sort_refinement](A64Refinement.lean) | Physical execution and `executeSort` agree on the returned array, PC, SP, x19–x29 and calls. The calls satisfy the ownership protocol | Same ABI and the linked kernel certificate |
 | [short_result](A64Return.lean) | Entry through stack spills, length test, reloads and RET preserves all general registers, SP, calls and the input array | Length below two, live entry, bounded registers, valid disjoint stack and array |
@@ -376,11 +378,55 @@ slice and the space for three 64-bit keys per triangle is below 2^63 bytes.
 storage. A count above floor((2^63 − 1) / 24) or a null base with nonzero
 length reaches the terminal BRK before any triangle load. Null with zero
 length passes the guards. These checks cannot validate an arbitrary nonzero
-pointer. The range loop itself and subsequent calls remain outside this proof.
+pointer.
 
 [Boundary tests](A64BoundaryReplay.lean) replay 24 allocator cases and 12
 mesh entries per image. Counts at the limit exercise control flow only.
 Two-row fixtures check both possible four-byte offsets in a 64-bit word.
+
+### Range checks and edge construction
+
+`Linked.mesh_prefix` composes the entry, scan and edge builder for the
+linked caller. The proof uses existential finite step counts with no fixed
+execution budget. The caller must satisfy `Mesh.Arguments` and the stack
+contract. An invalid slice guard is handled separately by `mesh_reject`.
+
+1. [Range induction](A64MeshRange.lean) follows each little-endian load,
+   unsigned comparison and conditional branch. The last comparison uses
+   the advanced cursor and decremented count. The proof preserves memory,
+   SP, call history and registers outside x9–x13. An out-of-range vertex
+   reaches the rejection block before any allocation. The following
+   epilogue that returns false is outside the theorem.
+2. [Allocation](A64EdgeAlloc.lean) proves that the call requests 24 bytes
+   per triangle, with a minimum of one byte for the empty slice. The
+   modeled allocator returns a machine word and may clobber x0–x17.
+   A null result reaches the terminal BRK with the allocation logged.
+   A successful result must be eight-byte aligned, nonwrapping, and
+   disjoint from the input and saved frame for the active output span.
+3. [One iteration](A64EdgeStep.lean) proves the three bounds checks and
+   stores for `(a,b)`, `(b,c)` and `(c,a)`. Each key contains its first
+   vertex in the high 32 bits. [Loop induction](A64EdgeLoop.lean)
+   preserves unread rows and proves equality with `Closure.edges` in
+   original triangle order, including repeated and degenerate edges.
+4. [The handoff](A64MeshEdges.lean) follows both physical BL instructions
+   for empty and nonempty arrays. At the linked sort symbol, x0 and x19
+   hold the allocation base, x1 and x20 hold three times the triangle count,
+   and LR points to the correct continuation. All word cells outside the
+   output region retain their pre-allocation contents.
+
+The caller and sort have separate instruction images and allocator
+environments. The proof stops at the sort symbol. It does not execute
+the callee in the caller image, establish its entire ABI, or prove the
+duplicate scan, reverse lookup and return sequence.
+
+[Replay checks](A64MeshReplay.lean) use two input alignments, four
+lengths, all three offending vertex positions and both allocator results.
+The 52 cases per image use a bounded diagnostic runner. Each non-padding
+instruction in the 14 scan and builder fragments is also mutated in turn
+and checked against the original decoded witness. The native ABI harness
+injects a null edge allocation in a temporary library. It checks that
+empty and valid slices trap and all six invalid vertex positions in two
+rows bypass allocation and return false.
 
 ### Execution limits and diagnostics
 
@@ -475,7 +521,8 @@ for name in Radix Scatter Closure A64 A64Scan A64Pairs A64Data A64Schedule A64Gr
     A64Reset A64Head A64Launch A64Chain A64First A64Select A64Alloc \
     A64Boot A64Start A64Connect A64Pipeline A64Series A64Loops \
     A64Prologue A64Reload A64Cleanup A64Whole A64Refinement A64Failure A64Outcome \
-    A64Slice A64MeshEntry A64PassReplay A64BoundaryReplay; do
+    A64Slice A64MeshEntry A64MeshRange A64EdgeStep A64EdgeLoop \
+    A64EdgeAlloc A64MeshEdges A64MeshReplay A64PassReplay A64BoundaryReplay; do
     lean -DwarningAsError=true -o "$LEAN_PATH/$name.olean" "proofs/$name.lean" || exit 1
 done
 lean -s65536 -DwarningAsError=true build/mir/native3.dylib.lean
@@ -490,7 +537,7 @@ The decoder, machine operations and translation of the mesh predicate are
 handwritten. Python and otool recover control flow, resolve symbols and
 associate the trace fragments with their roles. Lean checks the supplied
 instruction images and proves the return and allocation failure outcomes of
-`_sort` and the entry guards of the mesh caller.
+`_sort` and the mesh caller through the branch into the sort symbol.
 The proof does not certify Mach-O extraction, an arbitrary instruction
 selection, the entire mesh caller or the MIR compiler. The older conditional
 theorems remain useful for testing the executable runner.

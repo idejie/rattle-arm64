@@ -614,7 +614,7 @@ theorem sort_outcome (e : Env) (s : S) (pre : CallABI image s e)
 
 
 def mesh_entry(library, info):
-    """Recover the physical slice guard and the first range-loop instruction."""
+    """Recover the slice guard, range loop and edge builder up to both sort calls."""
     src = Image(library)
     start = src.symbols['_rattle_entry']
     path = src.path(start)
@@ -631,6 +631,25 @@ def mesh_entry(library, info):
     require(src.ins[trap][0] == 'brk' and cursor < trap, 'invalid mesh fault block')
     view = (start, [src.words[pc] for pc in range(start, trap+4, 4)], info[2])
     piece = Fragments(view).piece
+
+    def until(begin, op):
+        end = src.path(begin, stop=lambda name, _: name == op)[-1]
+        require(src.ins[end][0] == op, f'missing {op} in mesh caller')
+        return end
+
+    allocation = src.edge(empty)
+    call = until(allocation, 'bl')
+    check = until(call+4, 'cbz')
+    bypass = until(check+4, 'cbz')
+    loop = until(bypass+4, 'cbnz')
+    head = src.edge(loop)
+    guards = [pc for pc in src.path(head, stop=lambda name, _: name == 'cbnz')
+              if src.ins[pc][0] == 'b.hs']
+    bound, ab, bc = guards
+    full = until(loop+4, 'bl')
+    skip = src.edge(bypass)
+    short = until(skip, 'bl')
+    require(src.edge(full) == src.edge(short) == info[0], 'unexpected sort callee')
     return declaration(view, 'caller') + f"""
 def meshCode : Mesh.Code :=
   ⟨{piece(start, compare, 'Mesh.stores')},
@@ -680,6 +699,75 @@ theorem mesh_range (s : S) (pc : s.pc = caller.start) (live : s.trap = false)
        (t.pc = rangeCode.bad ∧ ¬ Mesh.AllIn n.val xs)) :=
   Mesh.entry_scan _ _ mesh_valid.1 _ range_valid mesh_valid.2 s pc live stack xs n h
 
+def builder : Mesh.Builder :=
+  ⟨⟨{piece(allocation, call, 'Mesh.allocOps')}, {piece(call+4, check, '[]')}, {target}⟩,
+    {piece(check+4, bypass, 'Mesh.saveBuffer')},
+    {piece(bypass+4, head, 'Mesh.initEdges')},
+    ⟨{piece(head, bound, 'Mesh.initialCheck')},
+     {piece(bound+4, ab, 'Mesh.firstEdge')},
+     {piece(ab+4, bc, 'Mesh.secondEdge')},
+     {piece(bc+4, loop, 'Mesh.lastEdge')}, {target}⟩,
+    {piece(loop+4, full, 'Mesh.sortArgs false')},
+    {piece(skip, short, 'Mesh.sortArgs true')}, {info[0]}, meshCode.fault⟩
+
+theorem builder_valid (e : Env) : builder.Valid (program caller e) caller.malloc := by
+  constructor
+  all_goals try apply Mesh.EdgeCode.Valid.mk
+  all_goals first | decide | (simp only [Pass.CallSite.Valid, BreakAt, Piece.Valid,
+    block_ext (program caller e) callerProgram rfl]; repeat' first | apply And.intro | decide)
+
+theorem mesh_edges (e : Env) (s : S) (pc : s.pc = rangeCode.good) (live : s.trap = false)
+    (xs : List Closure.Triangle) (count : s.get 1 = xs.length) (ptr : s.get 0 < A64.M)
+    (data : Mesh.Slice s (s.get 0) xs) (cap : xs.length*24 < A64.M) (small : e.tmp < A64.M)
+    (storage : e.tmp ≠ 0 → Mesh.Storage s e.tmp xs.length) :
+    ∃ t, Mesh.Runs (program caller e) s t ∧
+      if e.tmp = 0 then
+        Pass.Halt builder.fault s t (.malloc (Mesh.bytes xs.length)::s.calls) ∧
+        step (program caller e) t = none
+      else Mesh.Transfer builder s t e.tmp xs :=
+  Mesh.edges_outcome caller e builder (builder_valid e) (by decide) s pc live xs count ptr
+    data cap small storage
+
+theorem mesh_prefix (e : Env) (s : S) (pc : s.pc = caller.start) (live : s.trap = false)
+    (stack : Mesh.Stack s) (xs : List Closure.Triangle) (n : Fin (2^32))
+    (h : Mesh.Arguments s xs n) (small : e.tmp < A64.M)
+    (fresh : e.tmp ≠ 0 → Mesh.Storage (Mesh.push s) e.tmp xs.length) :
+    ∃ t, Mesh.Runs (program caller e) s t ∧
+      ((¬ Mesh.AllIn n.val xs ∧ t.pc = rangeCode.bad ∧ t.trap = false ∧ t.calls = s.calls) ∨
+       (Mesh.AllIn n.val xs ∧ ∃ u, Mesh.Frame s u ∧ u.calls = s.calls ∧
+        Mesh.Slice u (s.get 0) xs ∧
+        if e.tmp = 0 then
+          Pass.Halt builder.fault u t (.malloc (Mesh.bytes xs.length)::s.calls) ∧
+          step (program caller e) t = none
+        else Mesh.Transfer builder u t e.tmp xs)) := by
+  have valid : meshCode.Valid (program caller e) := by
+    simpa only [Mesh.Code.Valid,Mesh.Saves,BreakAt,Piece.Valid,
+      block_ext (program caller e) callerProgram rfl] using mesh_valid.1
+  have scan : rangeCode.Valid (program caller e) := by
+    constructor <;> first | decide | (simp only [Piece.Valid,
+      block_ext (program caller e) callerProgram rfl]; repeat' first | apply And.intro | decide)
+  obtain ⟨u,run,frame,ok,log,base,len,data,out⟩ :=
+    Mesh.entry_scan _ _ valid _ scan mesh_valid.2 s pc live stack xs n h
+  rcases out with ⟨good,inside⟩|⟨bad,outside⟩
+  · have storage : e.tmp ≠ 0 → Mesh.Storage u e.tmp xs.length := by
+      intro nz
+      have f := fresh nz
+      have saved := Mesh.saved s stack
+      refine ⟨f.aligned,f.cap,?_,?_⟩
+      · rw [base]
+        exact f.source
+      · rw [frame.sp,← saved.sp];exact f.stack
+    have cap := h.capacity
+    unfold Mesh.limit at cap
+    obtain ⟨t,path,result⟩ := mesh_edges e u good ok xs len (by rw [base];exact h.ptr)
+      data (by unfold A64.M;omega) small storage
+    rw [base] at data
+    rw [log] at result
+    exact ⟨t,run.thenRun path,Or.inr ⟨inside,u,frame,log,data,result⟩⟩
+  · exact ⟨u,run,Or.inl ⟨outside,bad,ok,log⟩⟩
+
+#print axioms mesh_prefix
+#print axioms mesh_edges
 #print axioms mesh_range
 #print axioms mesh_entry
 #print axioms mesh_reject

@@ -126,8 +126,11 @@ output array, return PC, stack pointer, preserved registers and call history
 agree with the Lean model. [`Linked.sort_outcome`](proofs/README.md#allocation-failures)
 also covers null allocator results through the terminal ARM64 break instruction.
 For Bob's original [`is_closed` entry](proofs/README.md#mesh-entry), Lean checks
-the slice ABI, stack frame and guards up to the first vertex range loop.
-The rest of the mesh caller and the compiler still have separate proof obligations.
+the slice ABI, stack frame, [vertex scan and edge construction](proofs/README.md#range-checks-and-edge-construction).
+On a valid mesh with a successful allocation, `Linked.mesh_prefix` reaches
+the sort symbol with all three directed edges per triangle in memory.
+The caller and sort proofs still need to be connected. The rest of the
+mesh caller and the compiler remain unverified.
 
 The table below describes the separate text MIR profile.
 
