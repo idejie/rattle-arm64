@@ -95,7 +95,9 @@ example and [Bob's unmodified mesh check](docs/bob-rtm.md) without C++ or Rust o
 ```
 
 Optional Z3 checks compare supported scalar MIR with the linked ARM64 instructions.
-The mesh check has partial proofs. Neither path supplies an official ARM64 verdict.
+A [Lean proof](proofs/README.md) connects radix scatter, binary search and closure
+in an executable algorithm model. The linked ARM64 checks cover selected transitions
+and control flow. The model-to-machine correspondence remains open.
 
 The table below describes the separate text MIR profile.
 

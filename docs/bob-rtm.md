@@ -97,6 +97,13 @@ histogram. The memory footprint has not been benchmarked.
 
 ## Checks and remaining proof obligations
 
+The [Lean model](../proofs/README.md) proves the closure decision equivalent to
+the mesh predicate for arbitrary lists of u32 triangles. It derives sortedness
+and permutation from the counting and scatter algorithms. Under the native
+length guard, the combined theorem also bounds the modeled sort accesses.
+Use `--check-composition` in place of `--check-arm` below to include Lean 4.19.0,
+the dependency audit and comparisons with the actual ARM64 library.
+
 Use the Z3 environment from [the edge experiment](bob-edges.md). With the
 upstream theorem and sample meshes in place, the following command builds the
 optimized library, checks it and then inspects the meshes.
@@ -115,6 +122,8 @@ may generate a different layout that requires a new review.
 | --- | ---: | ---: |
 | [Closure transitions](../bench/rtm_arm_check.py) | 20 | 1 |
 | [Sort loop bodies](../bench/rtm_sort_check.py) | 42 | 4 |
+| [Bulk and tail dispatch](../bench/rtm_sort_check.py) | 16 | 1 |
+| [Sort control and allocation arguments](../bench/rtm_sort_check.py) | 1 | 1 |
 | [Arithmetic and invariants](../bench/bob_native_proof.py) | 34 | 4 |
 
 The closure checker covers guards, range checks, edge stores, adjacent duplicates,
@@ -135,9 +144,17 @@ binary search. They assume consistent frequencies and an initial histogram.
 The transition checks assume live registers at each loop entry, disjoint buffers,
 valid storage and the reviewed Darwin ABI. They trust otool, Z3 and the handwritten
 models. The closure checker still assumes an ordered permutation at the sort call.
-The proofs have yet to connect the transitions through the surrounding branches,
-allocation, clearing, machine remainder calculations and all loop invariants.
-There is no composed end-to-end ARM64 verdict.
+The schedule checker reconstructs reciprocal multiplication from the linked
+instructions and proves quotient bounds and remainder dispatch for group sizes
+3, 5 and 6. The control checker checks the mask decision, allocation arguments,
+zeroing calls, scan setup and cleanup using summarized loop exits. Negative
+controls include an incorrect reciprocal and an undersized histogram.
+
+The machine checks and Lean proof remain separate. The linked closure checker
+assumes the ordered permutation that Lean establishes for its own sort model.
+A complete machine proof still needs an instruction-level refinement of the
+model, including memory lifetimes, library calls and composition across all
+branch and loop cut points. There is no end-to-end ARM64 verdict.
 
 ## Measurements
 
@@ -176,3 +193,8 @@ The [repeat with --check-arm](benchmarks/checked-sort.json) used the same baseli
 and excluded verification time from the runtime measurements. Median native times
 were 0.294, 0.319 and 0.483 ms respectively. The linked text still matched the
 previous backend. The nine-run samples describe this machine and workload only.
+
+The [run with the Lean model](benchmarks/composed-model.json) passed all 6,115
+mesh comparisons. Native medians were 0.302, 0.296 and 0.477 ms. Rust medians
+were 0.408, 0.410 and 0.405 ms. The slower sparse case remains visible in the
+results. The model and its proof checks run outside the timing loop.

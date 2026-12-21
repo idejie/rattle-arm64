@@ -115,6 +115,10 @@ class State:
             if op in ('cmp', 'subs', 'ccmp'):
                 a, b = map(self.get, args[1:] if op == 'subs' else args[:2])
                 if op == 'ccmp':
+                    if args[2:] == ['#0x2', 'eq']:
+                        # NZCV=0010 sets carry, so LO is false on the fallback.
+                        self.flags = {'lo':z.And(self.flags['eq'], z.ULT(a,b))}
+                        continue
                     require(args[2:] == ['#0x4', 'eq'], 'unexpected conditional compare')
                     eq = z.Or(z.Not(self.flags['eq']), a == b)
                     self.flags = {'eq':eq, 'ne':z.Not(eq)}
@@ -143,7 +147,7 @@ class State:
                         require(args[3].startswith('lsl #'), 'bad shift')
                         b = b << int(args[3].split('#')[1])
                     value = {'sub':lambda:a-b, 'subs':lambda:a-b, 'add':lambda:a+b,
-                             'orr':lambda:a|b, 'lsl':lambda:a<<b,
+                             'eor':lambda:a^b, 'orr':lambda:a|b, 'lsl':lambda:a<<b,
                              'lsr':lambda:z.LShR(a,b), 'ror':lambda:z.RotateRight(a,b)}[op]()
             if dest.startswith('w'):
                 value = z.ZeroExt(32, z.Extract(31,0,value))

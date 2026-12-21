@@ -62,11 +62,15 @@ if __name__ == '__main__':
     parser.add_argument('--bob', type=Path, default=root.parent/'bob')
     parser.add_argument('--theorem', type=Path)
     parser.add_argument('--previous', type=Path, help='Optional prior local library for comparison')
+    parser.add_argument('--check-composition', action='store_true',
+                        help='Require the ARM checks, Lean proofs and model comparisons')
     parser.add_argument('--check-arm', action='store_true',
                         help='Require closure and radix transition checks plus arithmetic obligations')
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('obj', nargs='*', type=Path)
     args = parser.parse_args()
+    if args.check_composition:
+        args.check_arm = True
     if args.check_arm and not args.theorem:
         parser.error('--check-arm requires --theorem')
     out.mkdir(parents=True, exist_ok=True)
@@ -76,6 +80,9 @@ if __name__ == '__main__':
         for script in ('rtm_arm_check.py', 'rtm_sort_check.py', 'bob_native_proof.py'):
             inputs = [] if script == 'bob_native_proof.py' else [out/'native3.dylib']
             subprocess.run([sys.executable, root/'bench'/script, *inputs], check=True)
+    if args.check_composition:
+        import check_composition
+        check_composition.check(fast)
     if args.inspect:
         if not args.obj:
             parser.error('Please specify at least one OBJ file')

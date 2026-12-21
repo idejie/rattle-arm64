@@ -1,8 +1,8 @@
 """Symbolically check optimized A64 radix loop bodies against scalar passes.
 
 Assume the caller supplies disjoint, valid buffers and the stated live registers
-at each cut point. Model offsets in bytes relative to each buffer. This checker
-does not establish the loop-entry conditions or the surrounding control flow.
+at each cut point. Model offsets in bytes relative to each buffer. The control
+checks summarize loops and assume the specified behavior of library calls.
 """
 from pathlib import Path
 import re
@@ -11,7 +11,7 @@ import sys
 
 import z3 as z
 
-from rtm_arm_check import bv, disassemble, require
+from rtm_arm_check import State, bv, disassemble, require
 
 
 def loops(path):
@@ -157,6 +157,12 @@ def transition(body, stage, phase):
                 expected['dst'].append((True, pos*8, key))
             hist = z.Store(hist, slot, pos+1)
 
+    # Preserve the source, destination, length, mask and histogram registers
+    # throughout the summarized count, scan and scatter bodies.
+    for op, args in body:
+        if op not in ('str', 'cmp'):
+            for name in args.split(', ')[:2 if op == 'ldp' else 1]:
+                require(name.startswith('x') and int(name[1:]) < 19, 'callee-saved register write')
     machine = Machine(regs, spaces, mem)
     machine.run(body)
     claims = [machine.ne == (remaining != group)]
@@ -303,8 +309,188 @@ def check_reduction(code, negative=False):
     require(solver.check() == (z.sat if negative else z.unsat), 'mask reduction check failed')
 
 
+def check_schedule(code, pc, stage, scatter, negative=False):
+    """Validate a division-by-constant sequence and its bulk/tail dispatch.
+
+    Use unbounded integers for the unsigned high product and prove the two
+    floor inequalities, avoiding bit blasting a symbolic 128-bit product.
+    """
+    wide = stage in (0, 5, 6)
+    width = (5 if wide else 3) if scatter else (6 if wide else 5)
+    src = 'x20' if stage % 2 else 'x19'
+    size = 'x23' if stage < 6 else 'x24'
+    index, tail = ('x9', 'x10') if width == 3 else ('x10', 'x9')
+
+    def expect(at, op, args):
+        require(code[at] == (op, args), f'unreviewed schedule at {at:#x}: {code[at]}')
+
+    def immediate(at, op, prefix):
+        inst, args = code[at]
+        require(inst == op and args.startswith(prefix), f'unreviewed constant at {at:#x}')
+        return number(args[len(prefix):])
+
+    if stage in (0, 6) and not scatter:
+        expect(pc-12, 'sub', f'{size}, x22, #0x1')
+        expect(pc-16, 'mov', f'{index}, #0x0')
+    else:
+        expect(pc-12, 'mov', f'{index}, #0x0')
+    base = immediate(pc-8, 'mov', 'x8, ') % (1 << 64)
+    low = immediate(pc-4, 'movk', 'x8, ')
+    require(0 <= low < 65536, 'bad MOVK')
+    multiplier = (base & ~65535) | low
+    expect(pc, 'umulh', f'x8, {size}, x8')
+    shift = immediate(pc+4, 'lsr', 'x8, x8, ')
+    require(0 <= shift < 64, 'bad quotient shift')
+    scale = 1 << (64+shift)
+    if width == 6:
+        expect(pc+8, 'mov', 'w9, #0x6')
+        expect(pc+12, 'msub', f'x8, x8, x9, {size}')
+    else:
+        expect(pc+8, 'add', f'x8, x8, x8, lsl #{1 if width == 3 else 2}')
+        expect(pc+12, 'sub', f'x8, {size}, x8')
+    expect(pc+16, 'add', f'{tail}, x8, #0x1')
+    expect(pc+20, 'cmp', f'{tail}, #{width:#x}')
+    expect(pc+24, 'csinc', 'x8, xzr, x8, eq')
+    expect(pc+28, 'cmp', f'{size}, #{width-1:#x}')
+    skip = int(code[pc+32][1], 16)
+    expect(pc+32, 'b.lo', hex(skip))
+    expect(pc+36, 'mov', f'{index}, #0x0')
+    if width == 3:
+        expect(pc+40, 'sub', 'x11, x22, x8')
+        expect(pc+44, 'add', f'x12, {src}, #0x10')
+    else:
+        expect(pc+40, 'add', f'x11, {src}, #{24 if width == 6 else 16:#x}')
+        expect(pc+44, 'sub', 'x12, x8, x22')
+        expect(skip-4, 'neg', 'x10, x10')
+    expect(skip-(4 if width == 3 else 8), 'b.ne', hex(pc+48))
+    expect(skip, 'cmp', f'{tail}, #{width:#x}')
+    exit_pc = int(code[skip+4][1], 16)
+    expect(skip+4, 'b.eq', hex(exit_pc))
+    expect(skip+8, 'add', f'x9, {src}, {index}, lsl #3')
+    latch, = [addr for addr, ins in code.items() if ins == ('b.ne', hex(skip+12))]
+    if latch+4 != exit_pc:
+        # A shared cleanup block may require an explicit jump on fall-through.
+        expect(latch+4, 'b', hex(exit_pc))
+
+    q, r = z.Ints('quotient residue')
+    n = width*q + r + 1
+    product = (n-1)*multiplier
+    rest = z.If(r+1 == width, 0, r+1)
+    bulk = n-rest
+    solver = z.Solver()
+    solver.set(timeout=10000)
+    solver.add(q >= 0, r >= 0, r < width, n >= 2, n < 1 << 60)
+    require(solver.check() == z.sat, 'inconsistent length bounds')
+    solver.add(z.Not(z.And(
+        q*scale <= product, product < (q+1)*scale,
+        q*width <= n-1, q*width < 1 << 64,
+        rest >= 0, rest < width, bulk >= 0, bulk % width == 0,
+        (n-1 < width-1) == (bulk == 0), (r+1 == width) == (rest == 0),
+        bulk*8 < 1 << 63, bulk + rest == n)))
+    require(solver.check() == (z.sat if negative else z.unsat), f'bad schedule at {pc:#x}')
+    first = pc-16 if stage in (0, 6) and not scatter else pc-12
+    return first, exit_pc
+
+
+def check_control(code, regions, negative=False):
+    """Connect scheduled passes with the reviewed setup, calls and cleanup.
+
+    Treat allocation, zeroing and free as ABI calls with their usual contracts.
+    Each counted group, prefix scan and scatter is summarized at its exit.
+    """
+    n, src, tmp, hist, union, common = z.BitVecs('n src tmp hist union common', 64)
+    assumptions = [z.UGE(n, 2), z.ULT(n, 1 << 60)]
+    claims = []
+    mask = union ^ common
+    lo, hi = mask & 0xffffffff, z.LShR(mask, 32)
+    largest = z.If(z.UGT(lo, hi), lo, hi)
+    compact = z.And(z.ULT(largest, 65536), z.ULT(largest, n))
+
+    def call(pc, target, op='bl'):
+        inst, text = code[pc]
+        require(inst == op and text.endswith('symbol stub for: _'+target),
+                f'unexpected runtime call at {pc:#x}')
+
+    gate = State(dict(x0=src, x1=n)).run(code, 0x590, 0x598)
+    require(z.is_true(z.simplify(gate.outcomes([(0x5b0, z.UGE(n, 2))]))), 'small input guard')
+    gate.branches.clear()
+    gate.run(code, 0x5b0, 0x5c0)
+    claims.extend([gate.outcomes([(0x5d0, z.UGE(n, 8))]), gate.reg['x19'] == src,
+                   gate.reg['x22'] == n])
+    state = State(dict(x19=src, x22=n, x21=union, x23=common))
+    state.run(code, 0x680, 0x68c)
+    call(0x68c, 'malloc')
+    claims.append(state.reg['x0'] == n*8)
+    state.reg['x0'] = tmp
+    state.run(code, 0x690, 0x6bc)
+    claims.extend([state.outcomes([(0x1618, tmp == 0), (0x11d8, compact)]),
+                   state.reg['x20'] == tmp, state.reg['x23'] == mask,
+                   state.reg['x26'] == lo, state.reg['x8'] == largest])
+    for dense, start, alloc, stages in [(False, 0x6bc, 0x6c4, range(6)),
+                                        (True, 0x11d8, 0x11e4, range(6, 8))]:
+        size = (largest+1)*8 if dense else bv(16384)
+        s = State(state.reg).run(code, start, alloc)
+        call(alloc, 'calloc')
+        claims.extend([s.reg['x0'] == 1, s.reg['x1'] == size])
+        s.reg['x0'] = hist
+        s.run(code, alloc+4, alloc+12)
+        claims.extend([s.outcomes([(0x1618, hist == 0)]), s.reg['x21'] == hist])
+        pc = alloc+12
+        for stage in stages:
+            (count_start, scan_start), (scatter_start, end) = regions[2*stage:2*stage+2]
+            if stage != stages.start:
+                s = State(s.reg).run(code, pc, count_start-4)
+                call(count_start-4, 'bzero')
+                claims.extend([s.reg['x0'] == hist, s.reg['x1'] == size])
+            else:
+                require(pc == count_start, 'unexpected first count entry')
+            # Discard all caller-saved registers at each summarized loop exit.
+            # The count setup installs n-1 once for all schedules on this path.
+            preserved = {f'x{i}': s.reg[f'x{i}'] for i in range(19, 27) if f'x{i}' in s.reg}
+            size_reg = 'x24' if dense else 'x23'
+            if stage == stages.start:
+                preserved[size_reg] = n-1
+            claims.extend([preserved[size_reg] == n-1, preserved['x22'] == n,
+                           preserved['x19'] == src, preserved['x20'] == tmp,
+                           preserved['x21'] == hist])
+            if dense:
+                claims.extend([preserved['x23'] == mask, preserved['x26'] == lo])
+            s = State(preserved)
+            scan_top = scan_start + (12 if dense else 8)
+            s.run(code, scan_start, scan_top)
+            claims.extend([s.reg['x8'] == 0, s.reg['x10' if dense else 'x9'] == 0])
+            if dense:
+                claims.append(s.reg['x9'] == size)
+            require(code[scatter_start-4] == ('b.ne', hex(scan_top)), 'unexpected scan exit')
+            pc = end
+        require(pc == 0x15f4, 'missing cleanup')
+        s.run(code, pc, pc+4)
+        call(pc+4, 'free')
+        claims.append(s.reg['x0'] == hist)
+        s.run(code, pc+8, pc+12)
+        claims.append(s.reg['x0'] == tmp)
+        call(0x1614, 'free', 'b')
+    require(code[0x1618] == ('brk', '#0x1'), 'missing allocation failure trap')
+    solver = z.Solver()
+    solver.set(timeout=15000)
+    solver.add(*assumptions, z.Not(z.And(*claims)))
+    require(solver.check() == (z.sat if negative else z.unsat), 'sort control check failed')
+
+
 def main(path):
     code, bodies = loops(path)
+    schedules = [pc for pc, (op, _) in code.items() if op == 'umulh']
+    require(len(schedules) == 16, 'unexpected number of radix schedules')
+    regions = [check_schedule(code, pc, i//2, i%2) for i, pc in enumerate(schedules)]
+    check_control(code, regions)
+    wrong_size = code.copy()
+    wrong_size[0x11dc] = ('add', 'x1, x25, #0x0')
+    check_control(wrong_size, regions, negative=True)
+    print('A64 sort control and allocation arguments passed, including one negative control')
+    bad_divisor = code.copy()
+    bad_divisor[schedules[0]-4] = ('movk', 'x8, #0xaaaa')
+    check_schedule(bad_divisor, schedules[0], 0, False, negative=True)
+    print('16 A64 bulk/tail schedules and one negative control passed')
     check_reduction(code)
     bad_mask = code.copy()
     bad_mask[0x638] = ('ext.16b', 'v5, v1, v1, #0x0')
