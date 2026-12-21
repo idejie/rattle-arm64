@@ -13,7 +13,7 @@ up = root / 'upstream'
 dest = root / 'build/dist'
 dest.mkdir(exist_ok=True, parents=True)
 target = root / 'build/dist-target'
-name = 'rattle-arm64-v0.1.0-alpha.1-macos-arm64'
+name = 'rattle-arm64-v0.2.0-alpha.1-macos-arm64'
 pin = '3237c1496bb7566637d2bacf51c67d8c984d4e56'
 assert sp.check_output(['git', 'rev-parse', 'HEAD'], cwd=up, text=True).strip() == pin
 assert not sp.check_output(['git', 'status', '--porcelain'], cwd=up)

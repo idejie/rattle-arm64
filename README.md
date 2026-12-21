@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/idejie/rattle-arm64/releases/tag/v0.1.0-alpha.1">Download</a> ·
+  <a href="https://github.com/idejie/rattle-arm64/releases/tag/v0.2.0-alpha.1">Download</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#replay-the-demo">Replay the demo</a> ·
   <a href="#language-support">Language support</a> ·
@@ -24,18 +24,34 @@ This independent, experimental backend connects [Rattle’s reference frontend](
 
 ### Download the Apple Silicon preview
 
-[**Download macOS ARM64 · v0.1.0-alpha.1**](https://github.com/idejie/rattle-arm64/releases/download/v0.1.0-alpha.1/rattle-arm64-v0.1.0-alpha.1-macos-arm64.tar.gz) · [SHA256SUMS](https://github.com/idejie/rattle-arm64/releases/download/v0.1.0-alpha.1/SHA256SUMS) · [Release notes](https://github.com/idejie/rattle-arm64/releases/tag/v0.1.0-alpha.1)
+[**Download macOS ARM64 · v0.2.0-alpha.1**](https://github.com/idejie/rattle-arm64/releases/download/v0.2.0-alpha.1/rattle-arm64-v0.2.0-alpha.1-macos-arm64.tar.gz) · [SHA256SUMS](https://github.com/idejie/rattle-arm64/releases/download/v0.2.0-alpha.1/SHA256SUMS) · [Release notes](https://github.com/idejie/rattle-arm64/releases/tag/v0.2.0-alpha.1)
 
 Save both files in the same directory. Open Terminal in that directory and run the following commands. Continue only if the checksum passes.
 
 ```sh
 shasum -a 256 -c SHA256SUMS &&
-tar -xzf rattle-arm64-v0.1.0-alpha.1-macos-arm64.tar.gz &&
-cd rattle-arm64-v0.1.0-alpha.1-macos-arm64 &&
+tar -xzf rattle-arm64-v0.2.0-alpha.1-macos-arm64.tar.gz &&
+cd rattle-arm64-v0.2.0-alpha.1-macos-arm64 &&
 ./demo
 ```
 
 Expect **42, 81, and 55**. The three prebuilt examples require no developer tools. To compile your own program, follow the [preview guide](release/README.md) with Python 3.10+ and Apple Clang. The binaries use ad hoc signatures and lack Apple notarization. If macOS blocks them, build from source below.
+
+### New in v0.2.0-alpha.1
+
+Replay Bob’s original `is_closed` from the bundled official binary MIR.
+From the extracted preview directory, use native Python 3.10+ and Apple Clang.
+
+```sh
+./rattle link mac/fixtures/bob/kernel.rtm --entry is_closed -O3 -o build/mesh.dylib
+python3 mac/test_rtm.py
+```
+
+The upstream MIR export runs on Linux. Linking and testing run locally on Apple Silicon.
+The [Lean proofs](https://github.com/idejie/rattle-arm64/tree/v0.2.0-alpha.1/proofs)
+cover the tested ARM64 sort through return or allocation trap and the mesh entry guards.
+The remaining mesh caller and compiler are experimental. Proof checking runs separately.
+
 
 ### Build from source
 
