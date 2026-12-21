@@ -68,6 +68,11 @@ inductive Op where
   | branch (target : Nat) (link : Bool)
   | test (target cc : Nat)
   | zero (target a : Nat)
+  | nonzero (target a : Nat)
+  | load32 (d a off : Nat)
+  | pair32 (d e a : Nat)
+  | cmp32 (a b : Nat)
+  | orShift (d a b shift : Nat)
   | bitSet (target a bit : Nat)
   | top16 (d v : Nat)
   | ccmpImm (a imm cc fallback : Nat)
@@ -113,6 +118,14 @@ def decode (pc w : Nat) : Option Op := do
   if w &&& 0xffe0001f == 0xd4200000 then return .brk
   if w/2^26 == 5 || w/2^26 == 37 then return .branch (branchTarget pc (w%2^26) 26) (w/2^26 == 37)
   if w &&& 0xff000010 == 0x54000000 then return .test dest d
+  if w/2^24 == 0xb5 then return .nonzero dest d
+  if u == 0xb9400000 then return .load32 d a (imm*4)
+  if w &&& 0xffff8000 == 0x29400000 && d != t then return .pair32 d t a
+  if w &&& 0xffe0fc1f == 0x6b00001f then return .cmp32 a b
+  if hi == 0xaa000000 && k != 0 then return .orShift d a b k
+  if u == 0xf9000000 then return .mem d a (imm*8) 1 false false false
+  if w &&& 0xffe00c00 == 0xf8000000 then
+    return .mem d a (signedOff (w/4096%512) 9 1) 1 false false false
   if w/2^24 == 0xb4 then return .zero dest d
   if w &&& 0x7f000000 == 0x37000000 then
     return .bitSet (branchTarget pc (w/32%2^14) 14) d (w/2^19%32 + w/2^31*32)
@@ -173,6 +186,17 @@ def decode (pc w : Nat) : Option Op := do
 def flagsOf (n : Nat) : Flags :=
   ⟨n.testBit 3, n.testBit 2, n.testBit 1, n.testBit 0⟩
 
+/-- Little-endian view for four-byte aligned loads. -/
+def S.word32 (s : S) (a : Nat) :=
+  s.read (a/8*8) / 2^(8*(a%8)) % 2^32
+
+def cmp32 (x y : Nat) : Flags :=
+  let a := x%2^32
+  let b := y%2^32
+  let sign := fun n : Nat => decide (2^31 ≤ n)
+  let neg := sign ((a+2^32-b)%2^32)
+  ⟨neg,a == b,decide (b ≤ a),sign a != sign b && sign a != neg⟩
+
 def applyOp (s : S) (op : Op) : S :=
   let r := {s with pc := (s.pc+4)%M}
   match op with
@@ -183,6 +207,11 @@ def applyOp (s : S) (op : Op) : S :=
     {t with pc := dst}
   | .test dst cc => if cond s.flags cc then {r with pc := dst} else r
   | .zero dst a => if s.get a == 0 then {r with pc := dst} else r
+  | .nonzero dst a => if s.get a = 0 then r else {r with pc := dst}
+  | .load32 d a off => r.put d (s.word32 (s.base a + off))
+  | .pair32 d e a => (r.put d (s.word32 (s.base a))).put e (s.word32 (s.base a + 4))
+  | .cmp32 a b => {r with flags := cmp32 (s.get a) (s.get b)}
+  | .orShift d a b k => r.put d (s.get a ||| (s.get b * 2^k))
   | .bitSet dst a bit => if (s.get a).testBit bit then {r with pc := dst} else r
   | .top16 d v => r.put d (s.get d % 2^48 + v*2^48)
   | .ccmpImm a v cc f => {r with flags := if cond s.flags cc then cmp (s.get a) v else flagsOf f}

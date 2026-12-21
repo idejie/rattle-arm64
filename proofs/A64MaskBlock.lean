@@ -11,6 +11,7 @@ def Piece.endPC (b : Piece) := bump b.pc b.body.length
 def Piece.next (b : Piece) := (b.endPC+4)%M
 
 def straight : Op → Bool
+  | .load32 .. | .pair32 .. | .cmp32 .. | .orShift .. | .mem _ _ _ 1 false false false
   | .top16 .. | .ccmpImm .. | .nop | .literal .. | .low16 .. | .field .. | .left .. | .mask .. | .logic ..
   | .plus .. | .addImm .. | .ccmp .. | .select .. | .high .. | .msub ..
   | .splat .. | .vlogic .. | .extract .. | .fmov ..
@@ -27,7 +28,7 @@ set_option maxHeartbeats 2500000 in
 theorem independentPC (o : Op) (h : straight o = true) (s : S) (a : Nat) :
     applyOp {s with pc := a} o = {applyOp s o with pc := (a+4)%M} := by
   unfold straight at h
-  split at h <;> first | contradiction | rfl | (simp [applyOp,S.ptr,S.put,S.vput]; repeat' split <;> rfl)
+  split at h <;> first | contradiction | rfl | (simp [applyOp,S.ptr,S.put,S.vput]; (repeat' split) <;> rfl)
 
 theorem Piece.exec {p : Program} {b : Piece} {ops last : List Op}
     (v : b.Valid p ops last) {s : S} (pc : s.pc = b.pc) (live : s.trap = false) :

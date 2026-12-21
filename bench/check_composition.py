@@ -65,7 +65,7 @@ def check(native, library):
                        'A64Alloc', 'A64Boot', 'A64Start', 'A64Connect', 'A64Pipeline',
                        'A64Series', 'A64Loops', 'A64Prologue', 'A64Reload', 'A64Cleanup',
                        'A64Whole', 'A64Refinement', 'A64Failure', 'A64Outcome', 'A64Slice',
-                       'A64MeshEntry', 'A64PassReplay', 'A64BoundaryReplay'):
+                       'A64MeshEntry', 'A64MeshRange', 'A64PassReplay', 'A64BoundaryReplay'):
             run('-DwarningAsError=true', '-o', Path(tmp)/(module+'.olean'),
                 root/'proofs'/(module+'.lean'))
         audit = Path(tmp)/'Audit.lean'
@@ -92,7 +92,7 @@ example (scratch : Nat → Radix.Buffer) (n : Nat) (tris : List Closure.Triangle
         output = run(audit) + run('-s65536', f'--root={tmp}', '-DwarningAsError=true', '-o',
                                   Path(tmp)/'Linked.olean', linked, timeout=600)
         names += ('Linked.sorted', 'Linked.checked', 'Linked.function_result',
-                  'Linked.sort_outcome', 'Linked.mesh_entry', 'Linked.mesh_reject',
+                  'Linked.sort_outcome', 'Linked.mesh_entry', 'Linked.mesh_reject', 'Linked.mesh_range',
                   'Linked.machine_result', 'Linked.sort_refinement',
                   'Linked.loops_result', 'Linked.pipeline', 'Linked.pair_result',
                   'Linked.pass_result', 'Linked.passes_valid', 'Linked.mask_result',

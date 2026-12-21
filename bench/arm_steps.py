@@ -620,7 +620,11 @@ def mesh_entry(library, info):
     path = src.path(start)
     limit, null = [pc for pc in path if src.ins[pc][0] in ('b.hi', 'tbnz')][:2]
     compare = next(pc for pc in path if src.ins[pc][0] != 'stp')
-    cursor = next(pc for pc in path if src.ins[pc][0] == 'subs')
+    scan = path[path.index(null)+1:]
+    empty, first, second, third = [pc for pc in scan
+                                   if src.ins[pc][0] in ('cbz', 'b.hs', 'b.lo')][:4]
+    cursor = src.edge(third)
+    require(src.edge(first) == src.edge(second) == third+4, 'split range rejection')
     target = src.edge(limit)
     require(src.edge(null) == target, 'split mesh guard exits')
     trap = src.resolve(target)
@@ -637,8 +641,16 @@ def meshCode : Mesh.Code :=
 
 def callerProgram : Program := ⟨fetch caller,fun _ => none⟩
 
-theorem mesh_valid : meshCode.Valid callerProgram ∧
-    block callerProgram 1 meshCode.setup.endPC = some [.sub 10 12 1 true true] := by
+def rangeCode : Mesh.RangeCode :=
+  ⟨{piece(cursor, empty, 'Mesh.rangeHead')},
+   {piece(empty+4, first, 'Mesh.checkOps 0')},
+   {piece(first+4, second, 'Mesh.checkOps 4')},
+   {piece(second+4, third, 'Mesh.thirdOps')}, {src.edge(empty)}, {src.edge(first)}⟩
+
+theorem range_valid : rangeCode.Valid callerProgram := by
+  constructor <;> first | decide | (simp only [Piece.Valid]; repeat' first | apply And.intro | decide)
+
+theorem mesh_valid : meshCode.Valid callerProgram ∧ meshCode.setup.endPC = rangeCode.head.pc := by
   simp only [Mesh.Code.Valid,Mesh.Saves,BreakAt,Piece.Valid]
   repeat' first | apply And.intro | decide
 
@@ -659,6 +671,16 @@ theorem mesh_reject (s : S) (pc : s.pc = caller.start) (live : s.trap = false)
       t.pc = meshCode.fault.endPC ∧ Mesh.Frame s t ∧ t.calls = s.calls ∧ step callerProgram t = none :=
   Mesh.reject _ _ mesh_valid.1 s pc live stack bad
 
+theorem mesh_range (s : S) (pc : s.pc = caller.start) (live : s.trap = false)
+    (stack : Mesh.Stack s) (xs : List Closure.Triangle) (n : Fin (2^32))
+    (h : Mesh.Arguments s xs n) :
+    ∃ t, Mesh.Runs callerProgram s t ∧ Mesh.Frame s t ∧ t.trap = false ∧ t.calls = s.calls ∧
+      t.get 0 = s.get 0 ∧ t.get 1 = xs.length ∧ Mesh.Slice t (t.get 0) xs ∧
+      ((t.pc = rangeCode.good ∧ Mesh.AllIn n.val xs) ∨
+       (t.pc = rangeCode.bad ∧ ¬ Mesh.AllIn n.val xs)) :=
+  Mesh.entry_scan _ _ mesh_valid.1 _ range_valid mesh_valid.2 s pc live stack xs n h
+
+#print axioms mesh_range
 #print axioms mesh_entry
 #print axioms mesh_reject
 """
